@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import client_ip
@@ -31,10 +31,10 @@ from app.schemas.public import (
     PublicProfessionalOut,
     PublicServiceOut,
     PublicTenantOut,
+    PublicTenantSummaryOut,
 )
 from app.services.audit import log_audit
 from app.services.barber_helpers import find_or_create_booking_customer
-from app.services.billing import check_plan_limit
 from app.services.booking import (
     compute_slots,
     create_appointment,
@@ -47,6 +47,39 @@ from app.services.booking import (
 from app.services.notifications import notify_event
 
 router = APIRouter(prefix="/public", tags=["Público"])
+
+
+@router.get("/tenants", response_model=list[PublicTenantSummaryOut])
+def search_public_tenants(
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=30, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Busca barbearias ativas para clientes encontrarem onde agendar."""
+    stmt = select(Tenant).where(Tenant.deleted_at.is_(None), Tenant.status == "active")
+    if search and search.strip():
+        pattern = f"%{search.strip().lower()}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(Tenant.name).like(pattern),
+                func.lower(Tenant.slug).like(pattern),
+                func.lower(func.coalesce(Tenant.city, "")).like(pattern),
+            )
+        )
+    rows = db.scalars(
+        stmt.order_by(Tenant.name).limit(limit)
+    ).all()
+    return [
+        PublicTenantSummaryOut(
+            name=t.name,
+            slug=t.slug,
+            description=t.description,
+            logo_url=t.logo_url,
+            city=t.city,
+            state=t.state,
+        )
+        for t in rows
+    ]
 
 
 @router.get("/tenants/{slug}", response_model=PublicTenantOut)
@@ -94,7 +127,6 @@ def public_tenant(slug: str, db: Session = Depends(get_db)):
         description=tenant.description,
         logo_url=tenant.logo_url,
         phone=tenant.phone,
-        whatsapp=tenant.whatsapp,
         email=tenant.email,
         address=tenant.address,
         city=tenant.city,
@@ -148,7 +180,6 @@ def public_availability(
 @router.post("/tenants/{slug}/appointments", response_model=PublicAppointmentCreatedOut, status_code=201)
 def public_book(slug: str, data: PublicAppointmentCreateIn, request: Request, db: Session = Depends(get_db)):
     tenant = get_public_tenant(db, slug)
-    check_plan_limit(db, tenant, "appointments", adding=1)
     professional, service = get_professional_for_service(db, tenant.id, data.professional_id, data.service_id)
     rules = get_booking_rules(tenant)
     lock_professional(db, tenant.id, professional.id)
@@ -159,7 +190,7 @@ def public_book(slug: str, data: PublicAppointmentCreateIn, request: Request, db
         phone=data.customer_phone,
         email=str(data.customer_email) if data.customer_email else None,
         consent_marketing=data.consent_marketing,
-        consent_whatsapp=data.consent_whatsapp,
+        consent_email=data.consent_email,
     )
     try:
         end_at = validate_booking_slot(db, tenant, service, professional, data.start_at, for_public=True)
@@ -325,7 +356,7 @@ def manage_update(data: ManageUpdateTokenIn, request: Request, db: Session = Dep
         customer.name = changes["name"].strip()
     if "email" in changes:
         customer.email = normalize_email(str(changes["email"])) if changes["email"] else None
-    for key in ("consent_marketing", "consent_whatsapp"):
+    for key in ("consent_marketing", "consent_email"):
         if key in changes and changes[key] is not None:
             setattr(customer, key, changes[key])
     log_audit(

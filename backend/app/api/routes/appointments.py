@@ -30,7 +30,6 @@ from app.services.barber_helpers import (
     owned_customer,
     serialize_appointments,
 )
-from app.services.billing import check_plan_limit
 from app.services.booking import (
     STATUS_TRANSITIONS,
     create_appointment,
@@ -145,7 +144,6 @@ def create_manual_appointment(
     ctx: TenantContext = Depends(require_tenant()),
     db: Session = Depends(get_db),
 ):
-    check_plan_limit(db, ctx.tenant, "appointments", adding=1)
     professional, service = get_professional_for_service(
         db, ctx.tenant.id, data.professional_id, data.service_id
     )
@@ -161,7 +159,7 @@ def create_manual_appointment(
             phone=data.customer_phone or "",
             email=str(data.customer_email) if data.customer_email else None,
             consent_marketing=data.customer_consent_marketing,
-            consent_whatsapp=data.customer_consent_whatsapp,
+            consent_email=data.customer_consent_email,
             actor_id=ctx.user.id,
         )
     lock_professional(db, ctx.tenant.id, professional.id)

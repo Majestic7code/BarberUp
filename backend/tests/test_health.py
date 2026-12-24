@@ -6,7 +6,7 @@ def test_health_endpoints(client):
     assert ready.status_code == 200
     body = ready.json()
     assert body["checks"]["database"] is True
-    assert body["integrations"] == {"email": False, "whatsapp": False, "stripe": False, "sentry": False}
+    assert body["integrations"] == {"email": False, "sentry": False}
     assert health.headers.get("X-Request-ID")
 
 

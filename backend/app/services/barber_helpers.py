@@ -185,12 +185,13 @@ def serialize_customers(db: Session, customers: list[Customer]) -> list[Customer
         result.append(
             CustomerOut(
                 id=c.id,
+                user_id=c.user_id,
                 name=c.name,
                 email=c.email,
                 phone=c.phone,
                 notes=c.notes,
                 consent_marketing=c.consent_marketing,
-                consent_whatsapp=c.consent_whatsapp,
+                consent_email=c.consent_email,
                 anonymized_at=c.anonymized_at,
                 created_at=c.created_at,
                 updated_at=c.updated_at,
@@ -352,7 +353,6 @@ def serialize_barbershop(tenant) -> BarbershopOut:
         description=tenant.description,
         logo_url=tenant.logo_url,
         phone=tenant.phone,
-        whatsapp=tenant.whatsapp,
         email=tenant.email,
         address=tenant.address,
         city=tenant.city,
@@ -372,7 +372,7 @@ def find_or_create_booking_customer(
     phone: str,
     email: str | None,
     consent_marketing: bool = False,
-    consent_whatsapp: bool = True,
+    consent_email: bool = True,
     actor_id: int | None = None,
 ) -> Customer:
     normalized_phone = normalize_phone(phone)
@@ -387,14 +387,14 @@ def find_or_create_booking_customer(
             customer.anonymized_at = None
             customer.deleted_at = None
             customer.consent_marketing = consent_marketing
-            customer.consent_whatsapp = consent_whatsapp
+            customer.consent_email = consent_email
         else:
             if not customer.email and normalized_email:
                 customer.email = normalized_email
             if consent_marketing:
                 customer.consent_marketing = True
-            if consent_whatsapp:
-                customer.consent_whatsapp = True
+            if consent_email:
+                customer.consent_email = True
         return customer
     customer = Customer(
         tenant_id=tenant_id,
@@ -402,7 +402,7 @@ def find_or_create_booking_customer(
         phone=normalized_phone,
         email=normalized_email,
         consent_marketing=consent_marketing,
-        consent_whatsapp=consent_whatsapp,
+        consent_email=consent_email,
         created_by_user_id=actor_id,
     )
     db.add(customer)

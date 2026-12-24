@@ -238,14 +238,20 @@ class ScheduleBlock(Base):
 
 class Customer(Base):
     __tablename__ = "customers"
-    __table_args__ = (UniqueConstraint("tenant_id", "phone", name="uq_customer_tenant_phone"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "phone", name="uq_customer_tenant_phone"),
+        Index("uq_customer_tenant_user", "tenant_id", "user_id", unique=True),
+    )
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
     name = Column(String(120), nullable=False)
     email = Column(String(180))
     phone = Column(String(30), nullable=False)
     notes = Column(Text)
     consent_marketing = Column(Boolean, nullable=False, default=False)
+    consent_email = Column(Boolean, nullable=False, default=True)
+    # Coluna legada mantida apenas para preservar dados históricos; não é mais exposta nem utilizada.
     consent_whatsapp = Column(Boolean, nullable=False, default=False)
     anonymized_at = Column(DateTime)
     deleted_at = Column(DateTime)
@@ -336,9 +342,13 @@ class Expense(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
-    __table_args__ = (Index("ix_notifications_tenant_status", "tenant_id", "status"),)
+    __table_args__ = (
+        Index("ix_notifications_tenant_status", "tenant_id", "status"),
+        Index("ix_notifications_user_read", "user_id", "read_at"),
+    )
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     appointment_id = Column(Integer, ForeignKey("appointments.id", ondelete="SET NULL"))
     type = Column(String(50), nullable=False)
     channel = Column(String(20), nullable=False)
@@ -354,6 +364,7 @@ class Notification(Base):
     last_error = Column(String(500))
     created_at = Column(DateTime, nullable=False, default=utcnow)
     sent_at = Column(DateTime)
+    read_at = Column(DateTime)
 
 
 class AuditLog(Base):

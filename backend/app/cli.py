@@ -1,10 +1,12 @@
 import argparse
 import os
+import re
 import secrets
 import sqlite3
 import sys
 from datetime import time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 
@@ -12,6 +14,7 @@ from app.core.config import settings
 from app.core.security import (
     hash_password,
     normalize_email,
+    normalize_phone,
     slugify,
     validate_password_strength,
 )
@@ -20,7 +23,6 @@ from app.db.models import (
     Customer,
     Expense,
     Payment,
-    Plan,
     Professional,
     ProfessionalService,
     Service,
@@ -30,13 +32,22 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, init_db
 from app.services.audit import log_audit
-from app.services.billing import create_subscription_for_tenant, seed_default_plans
 from app.services.booking import (
     create_appointment,
     seed_default_business_hours,
     seed_professional_schedule,
 )
 from app.services.notifications import enqueue_reminders, process_pending
+
+SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+DEFAULT_BOOKING_RULES = {
+    "booking_min_advance_minutes": 60,
+    "booking_max_advance_days": 60,
+    "cancellation_min_hours": 2,
+    "allow_customer_cancel": True,
+    "slot_step_minutes": 30,
+    "auto_confirm_booking": True,
+}
 
 
 def _init() -> None:
@@ -49,11 +60,108 @@ def cmd_init_db(_args) -> int:
     return 0
 
 
-def cmd_seed_plans(_args) -> int:
+def cmd_create_tenant_owner(args) -> int:
+    """Provisiona a primeira conta de dono de uma barbearia (sem senha padrão)."""
     _init()
+    shop_name = (args.shop_name or "").strip()
+    slug = (args.slug or "").strip().lower()
+    owner_name = (args.owner_name or "").strip()
+    email = normalize_email(args.owner_email) or ""
+    password = args.owner_password or os.getenv("BARBAFLOW_OWNER_PASSWORD") or ""
+    timezone = (args.timezone or "America/Sao_Paulo").strip()
+    errors: list[str] = []
+    if len(shop_name) < 2 or len(shop_name) > 120:
+        errors.append("--shop-name deve ter entre 2 e 120 caracteres.")
+    if not SLUG_RE.match(slug) or not (2 <= len(slug) <= 70):
+        errors.append(
+            "--slug deve ter de 2 a 70 caracteres usando apenas letras minúsculas, números e hífens."
+        )
+    if len(owner_name) < 2 or len(owner_name) > 120:
+        errors.append("--owner-name deve ter entre 2 e 120 caracteres.")
+    if not email or "@" not in email:
+        errors.append("--owner-email deve ser um e-mail válido.")
+    if not password:
+        errors.append(
+            "--owner-password (ou variável de ambiente BARBAFLOW_OWNER_PASSWORD) é obrigatório; nenhuma senha padrão é usada."
+        )
+    else:
+        try:
+            validate_password_strength(password)
+        except ValueError as exc:
+            errors.append(f"Senha inválida: {exc}")
+    try:
+        ZoneInfo(timezone)
+    except ZoneInfoNotFoundError:
+        errors.append(f"--timezone inválido: {timezone}")
+    state = (args.state or "").strip().upper() or None
+    if state and len(state) != 2:
+        errors.append("--state deve ter 2 letras (UF).")
+    owner_phone = normalize_phone(args.owner_phone) if args.owner_phone else None
+    if owner_phone and not (10 <= len(owner_phone) <= 15):
+        errors.append("--owner-phone inválido: informe DDD + número.")
+    shop_email = normalize_email(args.shop_email) if args.shop_email else None
+    if shop_email and "@" not in shop_email:
+        errors.append("--shop-email deve ser um e-mail válido.")
+    if errors:
+        for message in errors:
+            print(message, file=sys.stderr)
+        return 2
+
     with SessionLocal() as db:
-        created = seed_default_plans(db)
-    print(f"{created} plano(s) padrão criado(s).")
+        if db.scalars(select(User.id).where(User.email == email)).first():
+            print(f"Já existe um usuário com o e-mail {email}.", file=sys.stderr)
+            return 2
+        if db.scalars(select(Tenant.id).where(Tenant.slug == slug)).first():
+            print(f"Já existe uma barbearia com o slug '{slug}'.", file=sys.stderr)
+            return 2
+        owner = User(
+            name=owner_name,
+            email=email,
+            phone=owner_phone,
+            password_hash=hash_password(password),
+            platform_role="user",
+            is_active=True,
+        )
+        tenant = Tenant(
+            name=shop_name,
+            slug=slug,
+            description=(args.description or "").strip() or None,
+            phone=(args.phone or "").strip() or None,
+            email=shop_email,
+            city=(args.city or "").strip() or None,
+            state=state,
+            timezone=timezone,
+            status="active",
+            settings={"booking_rules": dict(DEFAULT_BOOKING_RULES)},
+        )
+        try:
+            db.add(owner)
+            db.flush()
+            db.add(tenant)
+            db.flush()
+            seed_default_business_hours(db, tenant.id)
+            db.add(TenantMember(tenant_id=tenant.id, user_id=owner.id, role="owner", is_active=True))
+            log_audit(
+                db,
+                "tenant.owner_provisioned",
+                tenant_id=tenant.id,
+                actor=owner,
+                entity_type="tenant",
+                entity_id=tenant.id,
+                meta={"name": tenant.name, "slug": tenant.slug, "owner": owner.email},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        shop_url = f"{settings.public_base_url.rstrip('/')}/b/{tenant.slug}"
+        panel_url = f"{settings.frontend_url.rstrip('/')}/login"
+    print("Barbearia e dono provisionados com sucesso.")
+    print(f"Barbearia: {shop_name} (slug: {slug})")
+    print(f"Página pública: {shop_url}")
+    print(f"Dono: {owner_name} <{email}>")
+    print(f"Acesso ao painel: {panel_url}")
+    print("Senha: definida por você e não é exibida nem armazenada em texto puro.")
     return 0
 
 
@@ -189,14 +297,9 @@ def cmd_seed_demo(args) -> int:
         print(f"Senha inválida: {exc}", file=sys.stderr)
         return 2
     with SessionLocal() as db:
-        seed_default_plans(db)
         if db.scalars(select(Tenant).where(Tenant.slug == args.slug)).first():
             print(f"Barbearia demo '{args.slug}' já existe.")
             return 0
-        plan = (
-            db.scalars(select(Plan).where(Plan.slug == "profissional")).first()
-            or db.scalars(select(Plan).order_by(Plan.id)).first()
-        )
         owner = db.scalars(select(User).where(User.email == email)).first()
         if not owner:
             owner = User(
@@ -214,7 +317,6 @@ def cmd_seed_demo(args) -> int:
             slug=args.slug,
             description="Barbearia premium com atendimento personalizado, ambiente acolhedor e profissionais especializados.",
             phone="1133334444",
-            whatsapp="11988887777",
             email=email,
             address="Rua das Tesouras, 120",
             city="São Paulo",
@@ -237,7 +339,6 @@ def cmd_seed_demo(args) -> int:
         db.flush()
         seed_default_business_hours(db, tenant.id)
         db.add(TenantMember(tenant_id=tenant.id, user_id=owner.id, role="owner", is_active=True))
-        create_subscription_for_tenant(db, tenant.id, plan)
         service_defs = [
             ("Corte masculino", "Corte moderno com finalização e consultoria de estilo.", "Cortes", 5000, 30),
             ("Barba completa", "Modelagem, toalha quente e hidratação da barba.", "Barba", 4000, 30),
@@ -306,7 +407,7 @@ def cmd_seed_demo(args) -> int:
                 name=name,
                 phone=phone,
                 email=customer_email,
-                consent_whatsapp=True,
+                consent_email=True,
                 created_by_user_id=owner.id,
             )
             db.add(c)
@@ -415,8 +516,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("init-db", help="Cria as tabelas e proteções do banco (desenvolvimento)")
     p.set_defaults(func=cmd_init_db)
 
-    p = sub.add_parser("seed-plans", help="Cria os planos padrão")
-    p.set_defaults(func=cmd_seed_plans)
+    p = sub.add_parser(
+        "create-tenant-owner",
+        help="Provisiona a primeira conta de dono e a barbearia (sem senha padrão)",
+    )
+    p.add_argument("--shop-name", required=True, help="Nome da barbearia")
+    p.add_argument("--slug", required=True, help="Endereço público (letras minúsculas, números e hífens)")
+    p.add_argument("--owner-name", required=True, help="Nome do dono")
+    p.add_argument("--owner-email", required=True, help="E-mail de acesso do dono")
+    p.add_argument(
+        "--owner-password",
+        help="Senha segura do dono (ou use a variável de ambiente BARBAFLOW_OWNER_PASSWORD)",
+    )
+    p.add_argument("--owner-phone", help="Telefone do dono (opcional)")
+    p.add_argument("--shop-email", help="E-mail público da barbearia (opcional)")
+    p.add_argument("--phone", help="Telefone público da barbearia (opcional)")
+    p.add_argument("--city", help="Cidade da barbearia (opcional)")
+    p.add_argument("--state", help="UF da barbearia (opcional)")
+    p.add_argument("--timezone", default="America/Sao_Paulo", help="Fuso IANA (padrão America/Sao_Paulo)")
+    p.add_argument("--description", help="Descrição pública da barbearia (opcional)")
+    p.set_defaults(func=cmd_create_tenant_owner)
 
     p = sub.add_parser("create-superadmin", help="Provisiona um superadministrador (sem senha padrão)")
     p.add_argument("--email")

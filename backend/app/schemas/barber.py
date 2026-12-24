@@ -230,7 +230,7 @@ class CustomerBase(BaseModel):
     phone: str
     notes: str | None = Field(default=None, max_length=2000)
     consent_marketing: bool = False
-    consent_whatsapp: bool = False
+    consent_email: bool = True
 
     @field_validator("phone")
     @classmethod
@@ -248,7 +248,7 @@ class CustomerUpdateIn(BaseModel):
     phone: str | None = None
     notes: str | None = Field(default=None, max_length=2000)
     consent_marketing: bool | None = None
-    consent_whatsapp: bool | None = None
+    consent_email: bool | None = None
 
     @field_validator("phone")
     @classmethod
@@ -258,12 +258,13 @@ class CustomerUpdateIn(BaseModel):
 
 class CustomerOut(ORMModel):
     id: int
+    user_id: int | None = None
     name: str
     email: str | None
     phone: str
     notes: str | None
     consent_marketing: bool
-    consent_whatsapp: bool
+    consent_email: bool = True
     anonymized_at: UTCDateTimeOut | None = None
     created_at: UTCDateTimeOut
     updated_at: UTCDateTimeOut
@@ -315,7 +316,7 @@ class AppointmentCreateIn(BaseModel):
     customer_phone: str | None = None
     customer_email: EmailStr | None = None
     customer_consent_marketing: bool = False
-    customer_consent_whatsapp: bool = True
+    customer_consent_email: bool = True
     service_id: int
     professional_id: int
     start_at: UTCDateTimeIn
@@ -472,6 +473,10 @@ class FinanceSummaryOut(BaseModel):
 
 class NotificationOut(ORMModel):
     id: int
+    tenant_id: int | None = None
+    tenant_name: str | None = None
+    user_id: int | None = None
+    appointment_id: int | None = None
     type: str
     channel: str
     recipient: str
@@ -483,17 +488,17 @@ class NotificationOut(ORMModel):
     last_error: str | None
     created_at: UTCDateTimeOut
     sent_at: UTCDateTimeOut | None
+    read_at: UTCDateTimeOut | None = None
 
 
 class ProviderStatusOut(BaseModel):
-    whatsapp_configured: bool
     email_configured: bool
-    stripe_configured: bool
     mode: str
     pending_count: int = 0
     not_configured_count: int = 0
     sent_count: int = 0
     failed_count: int = 0
+    in_app_count: int = 0
 
 
 class AuditLogOut(ORMModel):
@@ -524,7 +529,6 @@ class BarbershopOut(BaseModel):
     description: str | None
     logo_url: str | None
     phone: str | None
-    whatsapp: str | None
     email: str | None
     address: str | None
     city: str | None
@@ -541,7 +545,6 @@ class BarbershopUpdateIn(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     logo_url: str | None = Field(default=None, max_length=500)
     phone: str | None = Field(default=None, max_length=30)
-    whatsapp: str | None = Field(default=None, max_length=30)
     email: EmailStr | None = None
     address: str | None = Field(default=None, max_length=255)
     city: str | None = Field(default=None, max_length=100)

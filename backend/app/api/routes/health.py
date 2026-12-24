@@ -47,8 +47,6 @@ def readiness(db: Session = Depends(get_db)):
         "checks": checks,
         "integrations": {
             "email": settings.smtp_enabled,
-            "whatsapp": settings.whatsapp_enabled,
-            "stripe": settings.stripe_enabled,
             "sentry": bool(settings.sentry_dsn),
         },
         "timestamp": datetime.now(UTC).isoformat(),

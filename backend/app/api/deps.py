@@ -60,6 +60,31 @@ def require_superadmin(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+def has_active_membership(db: Session, user_id: int) -> bool:
+    return (
+        db.scalars(
+            select(TenantMember.id)
+            .where(TenantMember.user_id == user_id, TenantMember.is_active.is_(True))
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def require_client(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+    """Conta de cliente: nunca superadmin nem membro de equipe de barbearia."""
+    if user.platform_role != "user":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Área exclusiva de clientes"
+        )
+    if has_active_membership(db, user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Esta conta é de equipe. Acesse o painel da barbearia.",
+        )
+    return user
+
+
 @dataclass
 class TenantContext:
     tenant: Tenant

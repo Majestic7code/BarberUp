@@ -17,11 +17,9 @@ os.environ["FRONTEND_URL"] = "http://localhost:5173"
 os.environ["LOG_LEVEL"] = "WARNING"
 for key in (
     "SMTP_HOST",
-    "WHATSAPP_TOKEN",
-    "WHATSAPP_PHONE_NUMBER_ID",
-    "STRIPE_SECRET_KEY",
-    "STRIPE_WEBHOOK_SECRET",
+    "SMTP_FROM",
     "SENTRY_DSN",
+    "BARBAFLOW_OWNER_PASSWORD",
 ):
     os.environ.pop(key, None)
 
@@ -36,7 +34,6 @@ from app.core.security import hash_password  # noqa: E402
 from app.db.models import User  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.main import app, limiter  # noqa: E402
-from app.services.billing import seed_default_plans  # noqa: E402
 
 SUPERADMIN = {"email": "root@barbaflow.com", "password": "Root#Strong12345"}
 OWNER_PASSWORD = "Owner#Strong12345"
@@ -51,7 +48,6 @@ def client():
 @pytest.fixture(scope="session", autouse=True)
 def seed(client):
     with SessionLocal() as db:
-        seed_default_plans(db)
         if not db.query(User).filter(User.email == SUPERADMIN["email"]).first():
             db.add(
                 User(
@@ -96,11 +92,9 @@ _tenant_counter = {"n": 0}
 
 @pytest.fixture
 def make_tenant(client, superadmin_headers):
-    def _make(name: str | None = None, *, plan_slug: str = "profissional", with_service: bool = True) -> dict:
+    def _make(name: str | None = None, *, with_service: bool = True) -> dict:
         _tenant_counter["n"] += 1
         n = _tenant_counter["n"]
-        plans = client.get("/api/platform/plans", headers=superadmin_headers).json()
-        plan = next(p for p in plans if p["slug"] == plan_slug)
         slug = f"barbearia-{n}"
         response = client.post(
             "/api/platform/tenants",
@@ -109,7 +103,6 @@ def make_tenant(client, superadmin_headers):
                 "name": name or f"Barbearia Teste {n}",
                 "slug": slug,
                 "email": f"contato{n}@barbaflow.com",
-                "plan_id": plan["id"],
                 "owner_name": "Dono Teste",
                 "owner_email": f"dono{n}@barbaflow.com",
                 "owner_password": OWNER_PASSWORD,

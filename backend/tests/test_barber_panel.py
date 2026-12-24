@@ -146,9 +146,9 @@ def test_barbershop_settings_and_notifications_flow(client, make_tenant):
 
     # Com auto_confirm=false, o agendamento público nasce pendente e o cliente não pode cancelar.
     _, slots = next_available_slot(client, tenant)
-    created = client.post(
-        f"/api/public/tenants/{tenant['slug']}/appointments", json=public_payload(tenant, slots[0])
-    )
+    payload = public_payload(tenant, slots[0])
+    payload["customer_email"] = "pendente.barbeiro@example.com"
+    created = client.post(f"/api/public/tenants/{tenant['slug']}/appointments", json=payload)
     assert created.status_code == 201, created.text
     assert created.json()["status"] == "pending"
     blocked = client.post(
@@ -157,11 +157,8 @@ def test_barbershop_settings_and_notifications_flow(client, make_tenant):
     assert blocked.status_code == 409
 
     status = client.get("/api/barber/notifications/status", headers=headers).json()
-    assert (
-        status["whatsapp_configured"] is False
-        and status["email_configured"] is False
-        and status["stripe_configured"] is False
-    )
+    assert status["email_configured"] is False
+    assert "whatsapp_configured" not in status and "stripe_configured" not in status
     assert status["mode"] == "not_configured"
     notes = client.get("/api/barber/notifications", headers=headers).json()["items"]
     assert any(n["type"] == "booking_created" and n["status"] == "not_configured" for n in notes)

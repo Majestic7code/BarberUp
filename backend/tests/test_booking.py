@@ -39,7 +39,8 @@ def public_payload(tenant, slot, phone="11977776666", name="Cliente Público"):
         "start_at": slot["start_at"],
         "customer_name": name,
         "customer_phone": phone,
-        "consent_whatsapp": True,
+        "customer_email": "cliente.publico@example.com",
+        "consent_email": True,
     }
 
 
@@ -89,17 +90,19 @@ def test_public_booking_creates_customer_appointment_and_notifications(client, m
         },
     ).json()["slots"]
     assert slot["start_at"] not in [s["start_at"] for s in after]
-    # Notificações foram enfileiradas como not_configured (sem SMTP/WhatsApp).
+    # Notificações de e-mail foram enfileiradas como not_configured (sem SMTP).
     notes = client.get("/api/barber/notifications", headers=tenant["headers"])
     assert notes.status_code == 200
     items = notes.json()["items"]
     assert any(n["type"] == "booking_confirmed" and n["status"] == "not_configured" for n in items)
-    # Cliente criado com consentimento e telefone normalizado.
+    # Alerta in-app para a equipe é criado independentemente do SMTP.
+    assert any(n["type"] == "new_appointment" and n["channel"] == "in_app" for n in items)
+    # Cliente criado com consentimento de e-mail e telefone normalizado.
     with SessionLocal() as db:
         customer = db.scalars(
             select(Customer).where(Customer.tenant_id == tenant["tenant_id"], Customer.phone == "11977776666")
         ).first()
-        assert customer is not None and customer.consent_whatsapp is True
+        assert customer is not None and customer.consent_email is True
 
 
 def test_public_booking_validation_rules(client, make_tenant):

@@ -43,13 +43,6 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
 
-    whatsapp_token: str | None = None
-    whatsapp_phone_number_id: str | None = None
-    whatsapp_api_version: str = "v21.0"
-
-    stripe_secret_key: str | None = None
-    stripe_webhook_secret: str | None = None
-
     sentry_dsn: str | None = None
     log_level: str = "INFO"
 
@@ -82,16 +75,8 @@ class Settings(BaseSettings):
         return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
     @property
-    def stripe_enabled(self) -> bool:
-        return bool(self.stripe_secret_key and self.stripe_webhook_secret)
-
-    @property
     def smtp_enabled(self) -> bool:
         return bool(self.smtp_host and self.smtp_from)
-
-    @property
-    def whatsapp_enabled(self) -> bool:
-        return bool(self.whatsapp_token and self.whatsapp_phone_number_id)
 
 
 @lru_cache

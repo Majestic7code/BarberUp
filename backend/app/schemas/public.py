@@ -29,13 +29,21 @@ class PublicProfessionalOut(BaseModel):
     service_ids: list[int] = []
 
 
+class PublicTenantSummaryOut(BaseModel):
+    name: str
+    slug: str
+    description: str | None = None
+    logo_url: str | None = None
+    city: str | None = None
+    state: str | None = None
+
+
 class PublicTenantOut(BaseModel):
     name: str
     slug: str
     description: str | None
     logo_url: str | None
     phone: str | None
-    whatsapp: str | None
     email: str | None
     address: str | None
     city: str | None
@@ -70,7 +78,7 @@ class PublicAppointmentCreateIn(BaseModel):
     customer_email: EmailStr | None = None
     notes: str | None = Field(default=None, max_length=1000)
     consent_marketing: bool = False
-    consent_whatsapp: bool = True
+    consent_email: bool = True
 
     @field_validator("customer_phone")
     @classmethod
@@ -138,11 +146,11 @@ class ManageUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     email: EmailStr | None = None
     consent_marketing: bool | None = None
-    consent_whatsapp: bool | None = None
+    consent_email: bool | None = None
 
     @model_validator(mode="after")
     def at_least_one(self):
-        if all(v is None for v in (self.name, self.email, self.consent_marketing, self.consent_whatsapp)):
+        if all(v is None for v in (self.name, self.email, self.consent_marketing, self.consent_email)):
             raise ValueError("Informe ao menos um campo para atualizar")
         return self
 

@@ -18,11 +18,11 @@ from app.api.routes import (
     barber,
     barber_catalog,
     barber_notifications,
+    client,
     finance,
     health,
     platform,
     public,
-    webhooks,
 )
 from app.core.config import settings
 from app.core.logging import configure_logging
@@ -83,11 +83,13 @@ def _rate_limit_rule(method: str, path: str) -> tuple[int, str] | None:
         f"{settings.api_prefix}/auth/login",
         f"{settings.api_prefix}/auth/forgot-password",
         f"{settings.api_prefix}/auth/reset-password",
+        f"{settings.api_prefix}/client/register",
+        f"{settings.api_prefix}/client/login",
     }:
         return settings.login_rate_limit_per_minute, "auth"
     if method == "POST" and (
         path.endswith("/appointments")
-        and "/public/tenants/" in path
+        and ("/public/tenants/" in path or path.startswith(f"{settings.api_prefix}/client/"))
         or path.endswith("/public/appointments/lookup")
     ):
         return 30, "public-booking"
@@ -182,6 +184,7 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     for router in (
         auth.router,
+        client.router,
         platform.router,
         barber_catalog.router,
         barber.router,
@@ -189,7 +192,6 @@ def create_app() -> FastAPI:
         finance.router,
         barber_notifications.router,
         public.router,
-        webhooks.router,
     ):
         app.include_router(router, prefix=prefix)
     app.include_router(health.router)

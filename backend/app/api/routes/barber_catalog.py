@@ -30,7 +30,6 @@ from app.services.barber_helpers import (
     serialize_professionals,
     serialize_services,
 )
-from app.services.billing import check_plan_limit
 from app.services.booking import seed_professional_schedule
 
 router = APIRouter(prefix="/barber", tags=["Painel da barbearia"])
@@ -92,7 +91,6 @@ def create_service(
     ctx: TenantContext = Depends(require_tenant(*WRITE)),
     db: Session = Depends(get_db),
 ):
-    check_plan_limit(db, ctx.tenant, "services", adding=1 if data.is_active else 0)
     name = data.name.strip()
     duplicate = db.scalars(
         select(Service.id).where(
@@ -157,8 +155,6 @@ def update_service(
 ):
     service = owned_service(db, ctx, service_id)
     changes = data.model_dump(exclude_unset=True)
-    if changes.get("is_active") is True and not service.is_active:
-        check_plan_limit(db, ctx.tenant, "services", adding=1)
     if "name" in changes and changes["name"]:
         new_name = changes["name"].strip()
         duplicate = db.scalars(
@@ -270,7 +266,6 @@ def create_professional(
     ctx: TenantContext = Depends(require_tenant(*WRITE)),
     db: Session = Depends(get_db),
 ):
-    check_plan_limit(db, ctx.tenant, "professionals", adding=1 if data.is_active else 0)
     service_ids = _validate_service_ids(db, ctx, data.service_ids)
     professional = Professional(
         tenant_id=ctx.tenant.id,
@@ -315,8 +310,6 @@ def update_professional(
 ):
     professional = owned_professional(db, ctx, professional_id)
     changes = data.model_dump(exclude_unset=True)
-    if changes.get("is_active") is True and not professional.is_active:
-        check_plan_limit(db, ctx.tenant, "professionals", adding=1)
     service_ids = changes.pop("service_ids", None)
     if "email" in changes and changes["email"] is not None:
         changes["email"] = str(changes["email"])
@@ -448,7 +441,7 @@ def create_customer(
         phone=phone,
         notes=data.notes,
         consent_marketing=data.consent_marketing,
-        consent_whatsapp=data.consent_whatsapp,
+        consent_email=data.consent_email,
         created_by_user_id=ctx.user.id,
     )
     db.add(customer)
@@ -591,7 +584,8 @@ def anonymize_customer(
     customer.phone = f"anon-{ctx.tenant.id}-{customer.id}-{utcnow().strftime('%Y%m%d%H%M%S')}"
     customer.notes = None
     customer.consent_marketing = False
-    customer.consent_whatsapp = False
+    customer.consent_email = False
+    customer.user_id = None
     customer.anonymized_at = utcnow()
     log_audit(
         db,

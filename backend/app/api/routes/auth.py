@@ -98,7 +98,24 @@ def _clear_refresh_cookie(response: Response) -> None:
 
 @router.post("/login", response_model=AuthOut)
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    email = normalize_email(str(data.email)) or ""
+    user = authenticate_user(db, str(data.email), data.password, request)
+    raw, _ = _create_refresh_token(db, user, request)
+    log_audit(
+        db, "auth.login", actor=user, entity_type="user", entity_id=user.id, ip_address=client_ip(request)
+    )
+    db.commit()
+    _set_refresh_cookie(response, raw)
+    return {
+        "access_token": create_access_token(user.id, user.platform_role),
+        "token_type": "bearer",
+        "user": UserOut.model_validate(user),
+        "tenants": _user_tenants(db, user),
+    }
+
+
+def authenticate_user(db: Session, raw_email: str, password: str, request: Request) -> User:
+    """Valida credenciais com bloqueio por tentativas e registra a tentativa."""
+    email = normalize_email(raw_email) or ""
     now = utcnow()
     window_start = now - timedelta(minutes=settings.login_lockout_minutes)
     failures = (
@@ -117,7 +134,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         )
 
     user = db.scalars(select(User).where(User.email == email)).first()
-    valid = verify_password(data.password, user.password_hash if user else _DUMMY_HASH)
+    valid = verify_password(password, user.password_hash if user else _DUMMY_HASH)
     if not user or not valid or not user.is_active:
         db.add(LoginAttempt(email=email, ip_address=client_ip(request), success=False))
         db.commit()
@@ -125,18 +142,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
 
     db.add(LoginAttempt(email=email, ip_address=client_ip(request), success=True))
     user.last_login_at = now
-    raw, _ = _create_refresh_token(db, user, request)
-    log_audit(
-        db, "auth.login", actor=user, entity_type="user", entity_id=user.id, ip_address=client_ip(request)
-    )
-    db.commit()
-    _set_refresh_cookie(response, raw)
-    return {
-        "access_token": create_access_token(user.id, user.platform_role),
-        "token_type": "bearer",
-        "user": UserOut.model_validate(user),
-        "tenants": _user_tenants(db, user),
-    }
+    return user
 
 
 @router.post("/refresh", response_model=RefreshOut)
@@ -196,6 +202,7 @@ def forgot_password(data: ForgotPasswordIn, db: Session = Depends(get_db)):
         enqueue_notification(
             db,
             tenant_id=None,
+            user_id=user.id,
             type="password_reset",
             channel="email",
             recipient=user.email,
