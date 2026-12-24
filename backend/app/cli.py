@@ -339,6 +339,25 @@ def cmd_seed_demo(args) -> int:
         db.flush()
         seed_default_business_hours(db, tenant.id)
         db.add(TenantMember(tenant_id=tenant.id, user_id=owner.id, role="owner", is_active=True))
+        barber_email = normalize_email(args.barber_email or "barbeiro@demo.barbaflow.local") or ""
+        barber = db.scalars(select(User).where(User.email == barber_email)).first()
+        if not barber:
+            barber = User(
+                name="Barbeiro Demo",
+                email=barber_email,
+                phone="11988887766",
+                password_hash=hash_password(password),
+                platform_role="user",
+                is_active=True,
+            )
+            db.add(barber)
+            db.flush()
+        if not db.scalars(
+            select(TenantMember).where(
+                TenantMember.tenant_id == tenant.id, TenantMember.user_id == barber.id
+            )
+        ).first():
+            db.add(TenantMember(tenant_id=tenant.id, user_id=barber.id, role="barber", is_active=True))
         service_defs = [
             ("Corte masculino", "Corte moderno com finalização e consultoria de estilo.", "Cortes", 5000, 30),
             ("Barba completa", "Modelagem, toalha quente e hidratação da barba.", "Barba", 4000, 30),
@@ -506,6 +525,8 @@ def cmd_seed_demo(args) -> int:
     print(f"URL pública: {settings.public_base_url.rstrip('/')}/b/{args.slug}")
     print(f"Login do dono: {email}")
     print(f"Senha do dono: {password}")
+    print(f"Login do barbeiro (demo): {barber_email}")
+    print(f"Senha do barbeiro (demo): {password}")
     return 0
 
 
@@ -566,6 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--owner-name", default="Dono da Barbearia")
     p.add_argument("--email", default="dono@demo.barbaflow.local")
     p.add_argument("--password")
+    p.add_argument("--barber-email", default="barbeiro@demo.barbaflow.local", help="E-mail do usuário demo com papel de barbeiro")
     p.set_defaults(func=cmd_seed_demo)
 
     return parser
