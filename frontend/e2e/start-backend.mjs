@@ -26,6 +26,19 @@ const env = {
   LOG_LEVEL: 'WARNING',
 }
 
+for (const key of [
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_USER',
+  'SMTP_PASSWORD',
+  'SMTP_FROM',
+  'SMTP_USE_TLS',
+  'SENTRY_DSN',
+  'BARBAFLOW_OWNER_PASSWORD',
+]) {
+  delete env[key]
+}
+
 const dbBase = path.join(backendDir, 'data', 'e2e.db')
 for (const suffix of ['', '-wal', '-shm', '-journal']) {
   fs.rmSync(dbBase + suffix, { force: true })
@@ -61,6 +74,8 @@ runCli([
   'Barbearia BarbaFlow Demo',
   '--email',
   'dono@demo.barbaflow.com',
+  '--barber-email',
+  'barbeiro@demo.barbaflow.com',
   '--password',
   'Demo#Test12345',
 ])

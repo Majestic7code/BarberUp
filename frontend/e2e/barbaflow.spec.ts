@@ -6,14 +6,48 @@ test.describe.configure({ mode: 'serial' })
 const runId = Date.now().toString().slice(-6)
 const customer1 = { name: `Cliente E2E ${runId}`, phone: `119${runId}01` }
 const customer2 = { name: `Cliente Cancelamento ${runId}`, phone: `119${runId}02` }
+const clientAccount = {
+  name: `Conta Cliente ${runId}`,
+  email: `cliente.${runId}@example.com`,
+  phone: `119${runId}03`,
+  password: 'Cliente#Test12345',
+}
+const ownerEmail = 'dono@demo.barbaflow.com'
+const barberEmail = 'barbeiro@demo.barbaflow.com'
+const demoPassword = 'Demo#Test12345'
 
 let firstReference = ''
+let clientReference = ''
 
 async function login(page: Page, email: string, password: string) {
   await page.goto('/login')
   await page.locator('#login-email').fill(email)
   await page.locator('#login-password').fill(password)
   await page.getByRole('button', { name: /Entrar no painel/ }).click()
+}
+
+async function chooseFirstAvailableSlot(page: Page) {
+  await expect(page.getByRole('heading', { name: 'Escolha o dia' })).toBeVisible()
+  const days = page.locator('button.slot-btn')
+  const dayCount = await days.count()
+  expect(dayCount).toBeGreaterThan(0)
+  const slot = page.locator('.slot-grid .slot-btn').first()
+  const empty = page.getByText('Nenhum horário livre nesta data')
+  // Começa a partir do segundo dia para garantir que o horário esteja além do
+  // prazo mínimo de cancelamento/remarcação da barbearia demo (2h).
+  for (let i = 1; i < Math.min(dayCount, 13); i += 1) {
+    await days.nth(i).click()
+    await page.getByRole('button', { name: /Continuar/ }).click()
+    await expect(page.getByRole('heading', { name: 'Horários disponíveis' })).toBeVisible()
+    await expect(slot.or(empty).first()).toBeVisible()
+    if ((await slot.count()) > 0) {
+      await slot.click()
+      return
+    }
+    await page.getByRole('button', { name: /Voltar/ }).click()
+    await expect(page.getByRole('heading', { name: 'Escolha o dia' })).toBeVisible()
+  }
+  throw new Error('Nenhum horário disponível encontrado em 12 dias')
 }
 
 async function bookAppointment(page: Page, name: string, phone: string): Promise<string> {
@@ -30,39 +64,20 @@ async function bookAppointment(page: Page, name: string, phone: string): Promise
   await page.locator('.choice-grid .choice-card').first().click()
   await page.getByRole('button', { name: /Continuar/ }).click()
 
-  // Etapa 3 e 4 — data e horário (percorre os dias até encontrar um horário livre)
-  await expect(page.getByRole('heading', { name: 'Escolha o dia' })).toBeVisible()
-  const days = page.locator('button.slot-btn')
-  const dayCount = await days.count()
-  expect(dayCount).toBeGreaterThan(0)
-  let slotChosen = false
-  for (let i = 0; i < Math.min(dayCount, 12); i += 1) {
-    await days.nth(i).click()
-    await page.getByRole('button', { name: /Continuar/ }).click()
-    await expect(page.getByRole('heading', { name: 'Horários disponíveis' })).toBeVisible()
-    const slot = page.locator('.slot-grid .slot-btn').first()
-    try {
-      await slot.waitFor({ state: 'visible', timeout: 4000 })
-      await slot.click()
-      slotChosen = true
-      break
-    } catch {
-      await page.getByRole('button', { name: /Voltar/ }).click()
-      await expect(page.getByRole('heading', { name: 'Escolha o dia' })).toBeVisible()
-    }
-  }
-  expect(slotChosen).toBe(true)
+  // Etapa 3 e 4 — data e horário
+  await chooseFirstAvailableSlot(page)
 
   // Etapa 5 — dados do cliente
   await expect(page.getByRole('heading', { name: 'Seus dados' })).toBeVisible()
   await page.locator('input[aria-label="Nome completo"]').fill(name)
-  await page.locator('input[aria-label="Telefone / WhatsApp"]').fill(phone)
+  await page.locator('input[aria-label="Telefone"]').fill(phone)
   await page.locator('input[aria-label="E-mail (opcional)"]').fill('cliente.e2e@example.com')
   await page.locator('textarea[aria-label="Observações (opcional)"]').fill('Agendamento criado pelo teste E2E')
   await page.getByRole('button', { name: /Revisar agendamento/ }).click()
 
   // Etapa 6 — revisão e confirmação
   await expect(page.getByRole('heading', { name: 'Confirme os dados do agendamento' })).toBeVisible()
+  await expect(page.getByText('E-mail: autorizado')).toBeVisible()
   await expect(page.locator('.kv')).toContainText(name)
   await page.getByRole('button', { name: /Confirmar agendamento/ }).click()
 
@@ -77,11 +92,44 @@ async function bookAppointment(page: Page, name: string, phone: string): Promise
   return reference
 }
 
-test('rotas protegidas redirecionam para o login e retornam à origem', async ({ page }) => {
+async function signUpClient(page: Page) {
+  await page.goto('/cliente/cadastro')
+  await page.locator('#client-register-name').fill(clientAccount.name)
+  await page.locator('#client-register-email').fill(clientAccount.email)
+  await page.locator('#client-register-phone').fill(clientAccount.phone)
+  await page.locator('#client-register-password').fill(clientAccount.password)
+  await page.locator('#client-register-confirm').fill(clientAccount.password)
+  await page.getByRole('button', { name: /Criar minha conta/ }).click()
+}
+
+test('landing separa os dois caminhos: cliente e barbeiro', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: /Menos telefone tocando/ })).toBeVisible()
+  await expect(page.getByTestId('landing-client-cta')).toBeVisible()
+  await expect(page.getByTestId('landing-client-cta')).toContainText('Sou cliente — Agendar atendimento')
+  await expect(page.getByTestId('landing-barber-cta')).toBeVisible()
+  await expect(page.getByTestId('landing-barber-cta')).toContainText('Sou barbeiro — Acessar minha barbearia')
+  await expect(page.locator('.audience-client')).toBeVisible()
+  await expect(page.locator('.audience-barber')).toBeVisible()
+
+  await page.getByTestId('landing-client-cta').click()
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+  await expect(page.getByRole('heading', { name: 'Entrar na minha conta' })).toBeVisible()
+
+  await page.goto('/')
+  await page.getByTestId('landing-barber-cta').click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByRole('heading', { name: 'Painel da barbearia' })).toBeVisible()
+})
+
+test('rotas protegidas redirecionam para o login correto e retornam à origem', async ({ page }) => {
+  await page.goto('/cliente')
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+
   await page.goto('/app/agenda')
   await expect(page).toHaveURL(/\/login$/)
-  await page.locator('#login-email').fill('dono@demo.barbaflow.com')
-  await page.locator('#login-password').fill('Demo#Test12345')
+  await page.locator('#login-email').fill(ownerEmail)
+  await page.locator('#login-password').fill(demoPassword)
   await page.getByRole('button', { name: /Entrar no painel/ }).click()
   await expect(page).toHaveURL(/\/app\/agenda$/)
   await expect(page.getByRole('heading', { name: 'Agenda', level: 1 })).toBeVisible()
@@ -94,7 +142,7 @@ test('cliente conclui o agendamento online em 7 etapas e recebe código e link s
 
 test('dono acompanha o agendamento na agenda, avança status e registra o pagamento', async ({ page }) => {
   expect(firstReference).not.toBe('')
-  await login(page, 'dono@demo.barbaflow.com', 'Demo#Test12345')
+  await login(page, ownerEmail, demoPassword)
   await expect(page).toHaveURL(/\/app$/)
   await expect(page.getByRole('heading', { name: 'Olá, Barbearia BarbaFlow Demo', level: 1 })).toBeVisible()
 
@@ -190,29 +238,188 @@ test('cliente consulta, edita os próprios dados e cancela o agendamento pelo te
   await expect(lookedUpCard.locator('span.badge', { hasText: 'Cancelado' })).toBeVisible()
 })
 
+test('cadastro de cliente cria conta, faz login automático e isola o acesso ao painel', async ({ page }) => {
+  await signUpClient(page)
+  await expect(page).toHaveURL(/\/cliente$/)
+  await expect(page.getByRole('heading', { name: `Olá, ${clientAccount.name.split(' ')[0]}` })).toBeVisible()
+  await expect(page.getByText('Você ainda não tem horários futuros')).toBeVisible()
+
+  // Usuário autenticado que volta à landing é redirecionado para sua área
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/cliente$/)
+  await page.goto('/cliente/login')
+  await expect(page).toHaveURL(/\/cliente$/)
+
+  // Conta de cliente não acessa painel da barbearia nem plataforma
+  await page.goto('/app')
+  await expect(page).toHaveURL(/\/cliente$/)
+  await page.goto('/plataforma')
+  await expect(page).toHaveURL(/\/cliente$/)
+
+  await page.locator('button[aria-label="Sair"]').click()
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+})
+
+test('cliente faz login, agenda pela conta, recebe notificações e cancela o horário', async ({ page }) => {
+  await page.goto('/cliente/login')
+  await page.locator('#client-login-email').fill(clientAccount.email)
+  await page.locator('#client-login-password').fill(clientAccount.password)
+  await page.getByRole('button', { name: /Entrar na minha conta/ }).click()
+  await expect(page).toHaveURL(/\/cliente$/)
+  await expect(page.getByRole('heading', { name: `Olá, ${clientAccount.name.split(' ')[0]}` })).toBeVisible()
+
+  // Agendar pela conta do cliente
+  await page.goto('/cliente/agendar?barbearia=demo')
+  await expect(page.getByRole('heading', { name: 'Agendar em Barbearia BarbaFlow Demo' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Qual serviço você deseja?' })).toBeVisible()
+  await page.locator('.choice-grid .choice-card').first().click()
+  await page.getByRole('button', { name: /Continuar/ }).click()
+
+  await expect(page.getByRole('heading', { name: 'Com qual profissional?' })).toBeVisible()
+  await page.locator('.choice-grid .choice-card').first().click()
+  await page.getByRole('button', { name: /Continuar/ }).click()
+
+  await chooseFirstAvailableSlot(page)
+  await page.getByRole('button', { name: /Revisar agendamento/ }).click()
+  await expect(page.getByRole('heading', { name: 'Confirme os dados do agendamento' })).toBeVisible()
+  await page.locator('textarea[aria-label="Observações (opcional)"]').fill('Horário reservado pela conta do cliente no E2E')
+  await page.getByRole('button', { name: /Confirmar agendamento/ }).click()
+
+  const success = page.getByTestId('client-booking-success')
+  await expect(success).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agendamento solicitado com sucesso!' })).toBeVisible()
+  clientReference = (await page.locator('.reference-box').innerText()).trim().split(/\s+/)[0] ?? ''
+  expect(clientReference).toMatch(/^[A-Z2-9]{8}$/)
+
+  await page.getByRole('link', { name: /Ver meus agendamentos/ }).click()
+  await expect(page).toHaveURL(/\/cliente$/)
+  const card = page.getByTestId(`client-appointment-${clientReference}`)
+  await expect(card).toBeVisible()
+  await expect(card).toContainText(clientReference)
+  await expect(card.locator('span.badge', { hasText: 'Confirmado' })).toBeVisible()
+
+  // Notificação in-app de confirmação do agendamento
+  const nav = page.locator('nav.nav')
+  await nav.getByRole('link', { name: /Notificações/ }).click()
+  await expect(page).toHaveURL(/\/cliente\/notificacoes$/)
+  await expect(page.getByRole('heading', { name: 'Notificações', level: 1 })).toBeVisible()
+  const confirmedItem = page.locator('.notification-item', { hasText: 'Agendamento confirmado' }).first()
+  await expect(confirmedItem).toBeVisible()
+  await expect(confirmedItem).toContainText('Nova')
+  await confirmedItem.getByRole('button', { name: /Marcar como lida/ }).click()
+  await expect(confirmedItem).toContainText('Lida')
+
+  // Cancelar o agendamento respeitando as regras da barbearia
+  await nav.getByRole('link', { name: 'Meus agendamentos', exact: true }).click()
+  await expect(page).toHaveURL(/\/cliente$/)
+  await expect(card).toBeVisible()
+  await card.getByRole('button', { name: /Cancelar agendamento/ }).click()
+  const cancelDialog = page.getByRole('dialog', { name: 'Cancelar agendamento' })
+  await expect(cancelDialog).toBeVisible()
+  await cancelDialog.locator('textarea[aria-label="Motivo do cancelamento"]').fill('Compromisso surgiu no trabalho')
+  await cancelDialog.getByRole('button', { name: /Confirmar cancelamento/ }).click()
+  await expect(cancelDialog).toHaveCount(0)
+  await expect(card.locator('span.badge', { hasText: 'Cancelado' })).toBeVisible()
+  await expect(card.getByRole('button', { name: /Cancelar agendamento/ })).toHaveCount(0)
+
+  // Notificação in-app de cancelamento
+  await nav.getByRole('link', { name: /Notificações/ }).click()
+  await expect(page).toHaveURL(/\/cliente\/notificacoes$/)
+  const cancelledItem = page.locator('.notification-item', { hasText: 'Agendamento cancelado' }).first()
+  await expect(cancelledItem).toBeVisible()
+  await expect(cancelledItem).toContainText('Nova')
+
+  await page.locator('button[aria-label="Sair"]').click()
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+})
+
+test('login da equipe é separado do login de cliente e redireciona cada perfil', async ({ page }) => {
+  // Conta da equipe não entra pela área do cliente
+  await page.goto('/cliente/login')
+  await page.locator('#client-login-email').fill(ownerEmail)
+  await page.locator('#client-login-password').fill(demoPassword)
+  await page.getByRole('button', { name: /Entrar na minha conta/ }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toBeVisible()
+  await expect(alert).toContainText('Use o acesso da equipe')
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+
+  // Conta de cliente no login da equipe é encaminhada para a área do cliente
+  await login(page, clientAccount.email, clientAccount.password)
+  await expect(page).toHaveURL(/\/cliente$/)
+  await expect(page.getByRole('heading', { name: `Olá, ${clientAccount.name.split(' ')[0]}` })).toBeVisible()
+  await page.locator('button[aria-label="Sair"]').click()
+  await expect(page).toHaveURL(/\/cliente\/login$/)
+
+  // Dono entra e vai para o painel da barbearia
+  await login(page, ownerEmail, demoPassword)
+  await expect(page).toHaveURL(/\/app$/)
+  await expect(page.getByRole('heading', { name: 'Olá, Barbearia BarbaFlow Demo', level: 1 })).toBeVisible()
+})
+
+test('barbeiro acessa o painel com permissões restritas e consulta sua central in-app', async ({ page }) => {
+  await login(page, barberEmail, demoPassword)
+  await expect(page).toHaveURL(/\/app$/)
+  await expect(page.getByRole('heading', { name: 'Olá, Barbearia BarbaFlow Demo', level: 1 })).toBeVisible()
+
+  const nav = page.locator('nav.nav')
+  await expect(nav.getByRole('link', { name: /Notificações/ })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Financeiro', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Configurações', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Auditoria', exact: true })).toHaveCount(0)
+
+  await nav.getByRole('link', { name: /Notificações/ }).click()
+  await expect(page).toHaveURL(/\/app\/notificacoes$/)
+  await expect(page.getByRole('heading', { name: 'Notificações', level: 1 })).toBeVisible()
+  await expect(page.getByText('Sua central de avisos')).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Envios e fila/ })).toHaveCount(0)
+
+  const item = page.locator('.notification-item', { hasText: 'Novo agendamento' }).first()
+  await expect(item).toBeVisible()
+  const markButton = item.getByRole('button', { name: /Marcar como lida/ })
+  if ((await markButton.count()) > 0) {
+    await markButton.click()
+    await expect(item).toContainText('Lida')
+  }
+})
+
+test('dono acompanha a fila de notificações e vê o SMTP como não configurado', async ({ page }) => {
+  await login(page, ownerEmail, demoPassword)
+  await expect(page).toHaveURL(/\/app$/)
+  const nav = page.locator('nav.nav')
+  await nav.getByRole('link', { name: /Notificações/ }).click()
+  await expect(page).toHaveURL(/\/app\/notificacoes$/)
+  await expect(page.getByRole('tab', { name: /Minha central/ })).toBeVisible()
+
+  await page.getByRole('tab', { name: /Envios e fila/ }).click()
+  await expect(page.getByText('E-mail (SMTP)')).toBeVisible()
+  await expect(page.locator('.stat-card', { hasText: 'E-mail (SMTP)' })).toContainText('Não configurado')
+  await expect(page.getByText('SMTP não configurado neste ambiente.')).toBeVisible()
+  const table = page.locator('table.table')
+  await expect(table.getByText('Central in-app').first()).toBeVisible()
+  await expect(table.getByText('Novo agendamento').first()).toBeVisible()
+  await expect(table.getByText('Entregue').first()).toBeVisible()
+})
+
 test('superadmin acessa o painel da plataforma, consulta gestão e salva configurações', async ({ page }) => {
   await login(page, 'super@barbaflow.com', 'Super#Test12345')
   await expect(page).toHaveURL(/\/plataforma$/)
   await expect(page.getByRole('heading', { name: 'Visão geral da plataforma', level: 1 })).toBeVisible()
   await expect(page.locator('.stat-card').first()).toBeVisible()
+  await expect(page.getByText('A plataforma não processa cobranças nem pagamentos online.')).toBeVisible()
 
   const nav = page.locator('nav.nav')
 
   await nav.getByRole('link', { name: 'Barbearias', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Barbearias', level: 1 })).toBeVisible()
   await expect(page.locator('table').getByText('Barbearia BarbaFlow Demo').first()).toBeVisible()
-
-  await nav.getByRole('link', { name: 'Planos', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Planos', level: 1 })).toBeVisible()
-  await expect(page.getByText('Profissional', { exact: true }).first()).toBeVisible()
-
-  await nav.getByRole('link', { name: 'Assinaturas', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Assinaturas e pagamentos', level: 1 })).toBeVisible()
-  await expect(page.locator('table').getByText('Barbearia BarbaFlow Demo').first()).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Planos', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Assinaturas', exact: true })).toHaveCount(0)
 
   await nav.getByRole('link', { name: 'Usuários', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Usuários', level: 1 })).toBeVisible()
-  await expect(page.locator('table').getByText('dono@demo.barbaflow.com').first()).toBeVisible()
+  await expect(page.locator('table').getByText(ownerEmail).first()).toBeVisible()
+  await expect(page.locator('table').getByText(barberEmail).first()).toBeVisible()
   await expect(page.locator('table').getByText('super@barbaflow.com').first()).toBeVisible()
 
   await nav.getByRole('link', { name: 'Auditoria', exact: true }).click()
