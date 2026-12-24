@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { ExternalLink, LogOut, Menu, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { api } from '../lib/api'
 import { initials } from '../lib/format'
+import { isClientAccount } from '../lib/roles'
 
 export interface NavItem {
   to: string
@@ -20,6 +22,7 @@ export function Shell({
   tenantSwitcher = false,
   publicLink,
   footLink,
+  logoutTo = '/login',
 }: {
   nav: { label?: string; items: NavItem[] }[]
   brandSub: string
@@ -27,18 +30,54 @@ export function Shell({
   tenantSwitcher?: boolean
   publicLink?: string | null
   footLink?: { to: string; label: string } | null
+  logoutTo?: string
 }) {
   const { user, tenants, activeTenant, activeTenantId, setActiveTenantId, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [open, setOpen] = useState(false)
+  const [unread, setUnread] = useState(0)
 
   useEffect(() => {
     setOpen(false)
   }, [activeTenantId])
 
+  const clientAccount = isClientAccount(user, tenants)
+
+  useEffect(() => {
+    let cancelled = false
+    if (!user) {
+      setUnread(0)
+      return
+    }
+    if (!clientAccount && !activeTenantId) {
+      setUnread(0)
+      return
+    }
+    const loadUnread = async () => {
+      try {
+        const result = clientAccount
+          ? await api<{ unread: number }>('/client/notifications/unread-count')
+          : await api<{ unread: number }>('/barber/notifications/unread-count', { tenantId: activeTenantId })
+        if (!cancelled) setUnread(result.unread || 0)
+      } catch {
+        // indicador é auxiliar; falhas não devem interromper a navegação
+      }
+    }
+    void loadUnread()
+    const timer = window.setInterval(loadUnread, 30000)
+    const onChange = () => void loadUnread()
+    window.addEventListener('barbaflow:notifications-changed', onChange)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('barbaflow:notifications-changed', onChange)
+    }
+  }, [user, clientAccount, activeTenantId, location.pathname])
+
   const handleLogout = async () => {
     await logout()
-    navigate('/login')
+    navigate(logoutTo)
   }
 
   return (
@@ -92,6 +131,11 @@ export function Shell({
                 <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                   {item.icon}
                   <span>{item.label}</span>
+                  {item.to.endsWith('/notificacoes') && unread > 0 ? (
+                    <span className="nav-badge" aria-label={`${unread} notificação(ões) não lida(s)`}>
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  ) : null}
                 </NavLink>
               ))}
             </div>

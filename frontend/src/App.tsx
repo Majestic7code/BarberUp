@@ -14,9 +14,7 @@ import {
   Bell,
   CalendarDays,
   Clock,
-  CreditCard,
   History,
-  Layers,
   LayoutDashboard,
   Scissors,
   Settings,
@@ -36,6 +34,10 @@ import { ForgotPasswordPage, LandingPage, LoginPage, ResetPasswordPage } from '.
 import { PrivacyPage } from './pages/Privacy'
 import { PublicBooking } from './pages/Booking'
 import { ManageAppointments } from './pages/Manage'
+import { ClientLoginPage, ClientRegisterPage } from './pages/client/Auth'
+import { ClientArea } from './pages/client/Area'
+import { ClientBook } from './pages/client/Book'
+import { ClientNotifications } from './pages/client/Notifications'
 import { BarberDashboard } from './pages/barber/Dashboard'
 import { BarberAgenda } from './pages/barber/Agenda'
 import { BarberServices } from './pages/barber/Services'
@@ -48,11 +50,10 @@ import { BarberSettings } from './pages/barber/Settings'
 import { BarberAudit } from './pages/barber/Audit'
 import { PlatformOverview } from './pages/platform/Overview'
 import { PlatformTenants } from './pages/platform/Tenants'
-import { PlatformPlans } from './pages/platform/Plans'
-import { PlatformSubscriptions } from './pages/platform/Subscriptions'
 import { PlatformUsers } from './pages/platform/Users'
 import { PlatformAudit } from './pages/platform/Audit'
 import { PlatformSettings } from './pages/platform/Settings'
+import { homePathFor, isClientAccount } from './lib/roles'
 
 function ScrollToTop() {
   const { pathname } = useLocation()
@@ -62,19 +63,38 @@ function ScrollToTop() {
   return null
 }
 
+function BootingScreen() {
+  return (
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
+      <LoadingBlock label="Verificando sua sessão..." />
+    </div>
+  )
+}
+
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, booting } = useAuth()
+  const { user, tenants, booting } = useAuth()
   const location = useLocation()
 
-  if (booting) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
-        <LoadingBlock label="Verificando sua sessão..." />
-      </div>
-    )
-  }
+  if (booting) return <BootingScreen />
   if (!user) {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />
+  }
+  if (isClientAccount(user, tenants)) {
+    return <Navigate to="/cliente" replace />
+  }
+  return <>{children}</>
+}
+
+function RequireClient({ children }: { children: ReactNode }) {
+  const { user, tenants, booting } = useAuth()
+  const location = useLocation()
+
+  if (booting) return <BootingScreen />
+  if (!user) {
+    return <Navigate to="/cliente/login" replace state={{ from: `${location.pathname}${location.search}` }} />
+  }
+  if (!isClientAccount(user, tenants)) {
+    return <Navigate to={homePathFor(user, tenants)} replace />
   }
   return <>{children}</>
 }
@@ -99,7 +119,10 @@ function AccessDenied({ title, text, to, label }: { title: string; text: string;
 }
 
 function RequireSuperadmin({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, tenants } = useAuth()
+  if (isClientAccount(user, tenants)) {
+    return <Navigate to="/cliente" replace />
+  }
   if (user?.platform_role !== 'superadmin') {
     return (
       <AccessDenied
@@ -166,7 +189,7 @@ function barberNav(role: string): { label?: string; items: NavItem[] }[] {
       items: [
         { to: '/app/clientes', label: 'Clientes', icon: <UserRound size={18} /> },
         { to: '/app/financeiro', label: 'Financeiro', icon: <Wallet size={18} />, ownerOnly: true },
-        { to: '/app/notificacoes', label: 'Notificações', icon: <Bell size={18} />, ownerOnly: true },
+        { to: '/app/notificacoes', label: 'Notificações', icon: <Bell size={18} /> },
       ],
     },
     {
@@ -199,6 +222,25 @@ function BarberLayout() {
   )
 }
 
+const CLIENT_NAV: { label?: string; items: NavItem[] }[] = [
+  {
+    label: 'Minha conta',
+    items: [
+      { to: '/cliente', label: 'Meus agendamentos', icon: <CalendarDays size={18} />, end: true },
+      { to: '/cliente/agendar', label: 'Agendar atendimento', icon: <Scissors size={18} /> },
+      { to: '/cliente/notificacoes', label: 'Notificações', icon: <Bell size={18} /> },
+    ],
+  },
+]
+
+function ClientLayout() {
+  return (
+    <Shell brandSub="Área do cliente" nav={CLIENT_NAV} logoutTo="/cliente/login">
+      <Outlet />
+    </Shell>
+  )
+}
+
 const PLATFORM_NAV: { label?: string; items: NavItem[] }[] = [
   {
     items: [{ to: '/plataforma', label: 'Visão geral', icon: <BarChart3 size={18} />, end: true }],
@@ -207,8 +249,6 @@ const PLATFORM_NAV: { label?: string; items: NavItem[] }[] = [
     label: 'Gestão',
     items: [
       { to: '/plataforma/barbearias', label: 'Barbearias', icon: <Store size={18} /> },
-      { to: '/plataforma/planos', label: 'Planos', icon: <Layers size={18} /> },
-      { to: '/plataforma/assinaturas', label: 'Assinaturas', icon: <CreditCard size={18} /> },
       { to: '/plataforma/usuarios', label: 'Usuários', icon: <Users size={18} /> },
     ],
   },
@@ -269,6 +309,21 @@ export default function App() {
             <Route path="/b/:slug" element={<PublicBooking />} />
             <Route path="/meus-agendamentos" element={<ManageAppointments />} />
 
+            <Route path="/cliente/login" element={<ClientLoginPage />} />
+            <Route path="/cliente/cadastro" element={<ClientRegisterPage />} />
+            <Route
+              path="/cliente"
+              element={
+                <RequireClient>
+                  <ClientLayout />
+                </RequireClient>
+              }
+            >
+              <Route index element={<ClientArea />} />
+              <Route path="agendar" element={<ClientBook />} />
+              <Route path="notificacoes" element={<ClientNotifications />} />
+            </Route>
+
             <Route
               path="/app"
               element={
@@ -303,8 +358,6 @@ export default function App() {
             >
               <Route index element={<PlatformOverview />} />
               <Route path="barbearias" element={<PlatformTenants />} />
-              <Route path="planos" element={<PlatformPlans />} />
-              <Route path="assinaturas" element={<PlatformSubscriptions />} />
               <Route path="usuarios" element={<PlatformUsers />} />
               <Route path="auditoria" element={<PlatformAudit />} />
               <Route path="configuracoes" element={<PlatformSettings />} />

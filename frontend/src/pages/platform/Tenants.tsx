@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Building2, ExternalLink, Pencil, Plus, Power, Search } from 'lucide-react'
 import { api, errorMessage } from '../../lib/api'
-import type { Paged, Plan, Tenant } from '../../lib/types'
-import { formatCents, formatDate } from '../../lib/format'
+import type { Paged, Tenant } from '../../lib/types'
+import { formatDate } from '../../lib/format'
 import {
   Badge,
   ConfirmDialog,
@@ -16,7 +16,6 @@ import {
   Pagination,
   Spinner,
 } from '../../components/ui'
-import { SubscriptionBadge } from '../../components/StatusBadge'
 import { useToast } from '../../context/ToastContext'
 
 interface CreateForm {
@@ -26,7 +25,6 @@ interface CreateForm {
   owner_email: string
   owner_password: string
   owner_phone: string
-  plan_id: string
   timezone: string
   phone: string
   city: string
@@ -52,7 +50,6 @@ const EMPTY_CREATE: CreateForm = {
   owner_email: '',
   owner_password: '',
   owner_phone: '',
-  plan_id: '',
   timezone: 'America/Sao_Paulo',
   phone: '',
   city: '',
@@ -68,7 +65,6 @@ function tenantTone(status: string) {
 export function PlatformTenants() {
   const toast = useToast()
   const [data, setData] = useState<Paged<Tenant> | null>(null)
-  const [plans, setPlans] = useState<Plan[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [searchInput, setSearchInput] = useState('')
@@ -108,12 +104,8 @@ export function PlatformTenants() {
       const params = new URLSearchParams({ page: String(page), page_size: '10' })
       if (search) params.set('search', search)
       if (statusFilter) params.set('status', statusFilter)
-      const [tenants, planList] = await Promise.all([
-        api<Paged<Tenant>>(`/platform/tenants?${params.toString()}`),
-        api<Plan[]>('/platform/plans'),
-      ])
+      const tenants = await api<Paged<Tenant>>(`/platform/tenants?${params.toString()}`)
       setData(tenants)
-      setPlans(planList)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -126,8 +118,7 @@ export function PlatformTenants() {
   }, [load])
 
   const openCreate = () => {
-    const activePlans = plans.filter((p) => p.is_active)
-    setCreateForm({ ...EMPTY_CREATE, plan_id: activePlans[0] ? String(activePlans[0].id) : '' })
+    setCreateForm(EMPTY_CREATE)
     setCreateError('')
     setCreateOpen(true)
   }
@@ -148,14 +139,13 @@ export function PlatformTenants() {
           city: createForm.city.trim() || null,
           state: createForm.state.trim().toUpperCase() || null,
           timezone: createForm.timezone.trim(),
-          plan_id: createForm.plan_id ? Number(createForm.plan_id) : undefined,
           owner_name: createForm.owner_name.trim(),
           owner_email: createForm.owner_email.trim(),
           owner_password: createForm.owner_password,
           owner_phone: createForm.owner_phone.trim() || null,
         },
       })
-      toast.success('Barbearia criada com proprietário e assinatura')
+      toast.success('Barbearia criada com proprietário')
       setCreateOpen(false)
       await load()
     } catch (err) {
@@ -230,7 +220,7 @@ export function PlatformTenants() {
     <div>
       <PageHeader
         title="Barbearias"
-        subtitle="Cadastro, planos, assinaturas e status de acesso de cada tenant."
+        subtitle="Cadastro e status de acesso de cada barbearia (tenant)."
         actions={
           <button type="button" className="btn btn-primary" onClick={openCreate}>
             <Plus size={16} /> Nova barbearia
@@ -289,7 +279,6 @@ export function PlatformTenants() {
               <thead>
                 <tr>
                   <th>Barbearia</th>
-                  <th>Plano / Assinatura</th>
                   <th>Status</th>
                   <th>Equipe</th>
                   <th>Clientes</th>
@@ -305,12 +294,6 @@ export function PlatformTenants() {
                       <div style={{ fontWeight: 600 }}>{tenant.name}</div>
                       <div className="small muted">
                         /b/{tenant.slug} · {tenant.timezone}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{tenant.plan_name || 'Sem plano'}</div>
-                      <div className="row" style={{ gap: 6, marginTop: 3 }}>
-                        {tenant.subscription_status ? <SubscriptionBadge status={tenant.subscription_status} /> : null}
                       </div>
                     </td>
                     <td>
@@ -366,18 +349,6 @@ export function PlatformTenants() {
             </Field>
             <Field label="Slug (opcional)" hint="Gerado automaticamente se vazio. Apenas letras minúsculas, números e hífen.">
               <input className="input" value={createForm.slug} onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} placeholder="barbearia-alfa" />
-            </Field>
-            <Field label="Plano">
-              <select className="select" value={createForm.plan_id} onChange={(e) => setCreateForm({ ...createForm, plan_id: e.target.value })} required>
-                <option value="">Selecione um plano</option>
-                {plans
-                  .filter((p) => p.is_active)
-                  .map((plan) => (
-                    <option key={plan.id} value={plan.id}>
-                      {plan.name} · {formatCents(plan.price_cents)}/{plan.billing_interval === 'yearly' ? 'ano' : 'mês'}
-                    </option>
-                  ))}
-              </select>
             </Field>
             <Field label="Fuso horário">
               <input className="input" value={createForm.timezone} onChange={(e) => setCreateForm({ ...createForm, timezone: e.target.value })} required />
@@ -451,7 +422,7 @@ export function PlatformTenants() {
             </div>
             <div className="row between row-wrap">
               <span className="small muted">
-                Plano atual: <strong>{editing?.plan_name || '—'}</strong> · Status de acesso:{' '}
+                Status de acesso:{' '}
                 <strong>{editing?.status === 'active' ? 'Ativo' : editing?.status === 'suspended' ? 'Suspenso' : 'Cancelado'}</strong>
               </span>
               <button
@@ -489,8 +460,8 @@ export function PlatformTenants() {
             </>
           ) : (
             <>
-              Reativar <strong>{statusTarget?.name}</strong>? O painel e a página pública voltam a ficar disponíveis conforme o status da
-              assinatura.
+              Reativar <strong>{statusTarget?.name}</strong>? O painel e a página pública voltam a ficar disponíveis para a equipe e os
+              clientes da barbearia.
             </>
           )
         }

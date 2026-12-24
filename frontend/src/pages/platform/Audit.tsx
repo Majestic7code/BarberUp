@@ -8,10 +8,10 @@ import { EmptyState, ErrorBanner, LoadingBlock, PageHeader, Pagination } from '.
 const GROUP_LABELS: Record<string, string> = {
   auth: 'Autenticação',
   tenant: 'Barbearias',
-  subscription: 'Assinaturas',
   platform_settings: 'Configurações da plataforma',
   user: 'Usuários',
-  plan: 'Planos',
+  client: 'Área do cliente',
+  notifications: 'Notificações',
   service: 'Serviços',
   professional: 'Profissionais',
   customer: 'Clientes',

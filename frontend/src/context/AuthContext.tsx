@@ -5,6 +5,14 @@ import type { AuthResponse, MeResponse, TenantMembership, User } from '../lib/ty
 
 const TENANT_KEY = 'barbaflow_active_tenant'
 
+export interface ClientRegisterInput {
+  name: string
+  email: string
+  phone: string
+  password: string
+  shop_slug?: string
+}
+
 interface AuthContextValue {
   user: User | null
   tenants: TenantMembership[]
@@ -12,6 +20,8 @@ interface AuthContextValue {
   activeTenant: TenantMembership | null
   booting: boolean
   login: (email: string, password: string) => Promise<AuthResponse>
+  loginClient: (email: string, password: string) => Promise<AuthResponse>
+  registerClient: (input: ClientRegisterInput) => Promise<AuthResponse>
   logout: () => Promise<void>
   refreshMe: () => Promise<void>
   setActiveTenantId: (id: number) => void
@@ -60,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(null)
       setUser(null)
       setTenants([])
+      setActiveTenantIdState(null)
     }
     window.addEventListener('barbaflow:unauthorized', onUnauthorized)
     return () => {
@@ -78,6 +89,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(data.access_token)
       localStorage.removeItem(TENANT_KEY)
       applyMe({ user: data.user, tenants: data.tenants })
+      return data
+    },
+    [applyMe],
+  )
+
+  const loginClient = useCallback(
+    async (email: string, password: string) => {
+      const data = await api<AuthResponse>('/client/login', {
+        method: 'POST',
+        body: { email, password },
+        auth: false,
+      })
+      setAccessToken(data.access_token)
+      localStorage.removeItem(TENANT_KEY)
+      applyMe({ user: data.user, tenants: [] })
+      return data
+    },
+    [applyMe],
+  )
+
+  const registerClient = useCallback(
+    async (input: ClientRegisterInput) => {
+      const data = await api<AuthResponse>('/client/register', {
+        method: 'POST',
+        body: input,
+        auth: false,
+      })
+      setAccessToken(data.access_token)
+      localStorage.removeItem(TENANT_KEY)
+      applyMe({ user: data.user, tenants: [] })
       return data
     },
     [applyMe],
@@ -116,8 +157,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, tenants, activeTenantId, activeTenant, booting, login, logout, refreshMe, setActiveTenantId }),
-    [user, tenants, activeTenantId, activeTenant, booting, login, logout, refreshMe, setActiveTenantId],
+    () => ({
+      user,
+      tenants,
+      activeTenantId,
+      activeTenant,
+      booting,
+      login,
+      loginClient,
+      registerClient,
+      logout,
+      refreshMe,
+      setActiveTenantId,
+    }),
+    [user, tenants, activeTenantId, activeTenant, booting, login, loginClient, registerClient, logout, refreshMe, setActiveTenantId],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

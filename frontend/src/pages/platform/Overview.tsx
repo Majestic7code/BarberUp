@@ -1,23 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  Activity,
-  ArrowRight,
-  Building2,
-  CalendarCheck2,
-  CircleDollarSign,
-  CreditCard,
-  Users,
-} from 'lucide-react'
+import { ArrowRight, Building2, CalendarCheck2, Power, UserRound, Users } from 'lucide-react'
 import { api, errorMessage } from '../../lib/api'
-import type { AuditLog, Paged, PlatformStats, Subscription } from '../../lib/types'
-import { AUDIT_ACTION_LABELS, formatCents, formatDateTime, relativeTime } from '../../lib/format'
+import type { AuditLog, Paged, PlatformStats } from '../../lib/types'
+import { AUDIT_ACTION_LABELS, formatDateTime, relativeTime } from '../../lib/format'
 import { ErrorBanner, LoadingBlock, PageHeader, StatCard } from '../../components/ui'
-import { SubscriptionBadge } from '../../components/StatusBadge'
 
 export function PlatformOverview() {
   const [stats, setStats] = useState<PlatformStats | null>(null)
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([])
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -26,13 +16,11 @@ export function PlatformOverview() {
     setLoading(true)
     setError('')
     try {
-      const [statsData, subs, audit] = await Promise.all([
+      const [statsData, audit] = await Promise.all([
         api<PlatformStats>('/platform/stats'),
-        api<Subscription[]>('/platform/subscriptions'),
         api<Paged<AuditLog>>('/platform/audit-logs?page_size=8'),
       ])
       setStats(statsData)
-      setSubscriptions(subs)
       setLogs(audit.items)
     } catch (err) {
       setError(errorMessage(err))
@@ -45,20 +33,20 @@ export function PlatformOverview() {
     void load()
   }, [load])
 
-  const atRisk = subscriptions.filter((s) => s.status === 'past_due' || s.status === 'suspended')
+  const inactive = stats ? Math.max(0, stats.tenants_total - stats.tenants_active) : 0
 
   return (
     <div>
       <PageHeader
         title="Visão geral da plataforma"
-        subtitle="Indicadores consolidados de todas as barbearias, assinaturas e receita recorrente."
+        subtitle="Indicadores consolidados das barbearias cadastradas na plataforma."
         actions={
           <>
-            <Link to="/plataforma/barbearias" className="btn btn-outline">
-              <Building2 size={16} /> Barbearias
+            <Link to="/plataforma/usuarios" className="btn btn-outline">
+              <Users size={16} /> Usuários
             </Link>
-            <Link to="/plataforma/assinaturas" className="btn btn-primary">
-              <CreditCard size={16} /> Assinaturas
+            <Link to="/plataforma/barbearias" className="btn btn-primary">
+              <Building2 size={16} /> Barbearias
             </Link>
           </>
         }
@@ -71,20 +59,6 @@ export function PlatformOverview() {
         <div className="stack" style={{ gap: 20 }}>
           <div className="grid grid-4">
             <StatCard
-              label="MRR"
-              value={formatCents(stats.mrr_cents)}
-              sub="Receita recorrente mensal das assinaturas ativas"
-              tone="gold"
-              icon={<CircleDollarSign size={18} />}
-            />
-            <StatCard
-              label="Receita recebida"
-              value={formatCents(stats.revenue_received_cents)}
-              sub="Pagamentos de assinatura confirmados"
-              tone="dark"
-              icon={<CreditCard size={18} />}
-            />
-            <StatCard
               label="Barbearias"
               value={stats.tenants_total}
               sub={`${stats.tenants_active} ativa(s) · ${stats.tenants_suspended} suspensa(s)`}
@@ -93,59 +67,25 @@ export function PlatformOverview() {
             <StatCard
               label="Usuários"
               value={stats.users_total}
-              sub={`${stats.customers_total} clientes finais nas barbearias`}
+              sub="Contas de equipe, clientes e administração"
               icon={<Users size={18} />}
+            />
+            <StatCard
+              label="Clientes nas barbearias"
+              value={stats.customers_total}
+              sub="Registros de clientes por barbearia"
+              icon={<UserRound size={18} />}
+            />
+            <StatCard
+              label="Agendamentos"
+              value={stats.appointments_total}
+              sub="Total de agendamentos registrados"
+              tone="gold"
+              icon={<CalendarCheck2 size={18} />}
             />
           </div>
 
-          <div className="grid grid-4">
-            <StatCard label="Assinaturas ativas" value={stats.subscriptions_active} icon={<Activity size={18} />} />
-            <StatCard label="Em período de teste" value={stats.subscriptions_trialing} icon={<Users size={18} />} />
-            <StatCard label="Inadimplentes" value={stats.subscriptions_past_due} icon={<Activity size={18} />} />
-            <StatCard label="Agendamentos totais" value={stats.appointments_total} icon={<CalendarCheck2 size={18} />} />
-          </div>
-
           <div className="grid grid-split">
-            <div className="card card-pad">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Assinaturas que pedem atenção</div>
-                  <div className="small muted">Inadimplentes ou suspensas</div>
-                </div>
-                <Link to="/plataforma/assinaturas" className="btn btn-sm btn-ghost">
-                  Ver todas <ArrowRight size={14} />
-                </Link>
-              </div>
-              {atRisk.length === 0 ? (
-                <p className="small muted">Nenhuma assinatura inadimplente ou suspensa. Tudo em ordem.</p>
-              ) : (
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th>Barbearia</th>
-                        <th>Plano</th>
-                        <th>Status</th>
-                        <th>Valor</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {atRisk.map((sub) => (
-                        <tr key={sub.id}>
-                          <td>{sub.tenant_name}</td>
-                          <td>{sub.plan_name}</td>
-                          <td>
-                            <SubscriptionBadge status={sub.status} />
-                          </td>
-                          <td className="nowrap">{formatCents(sub.price_cents)}/{sub.billing_interval === 'yearly' ? 'ano' : 'mês'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
             <div className="card card-pad">
               <div className="card-head">
                 <div>
@@ -174,32 +114,50 @@ export function PlatformOverview() {
                 </div>
               )}
             </div>
-          </div>
 
-          <div className="card card-pad">
-            <div className="card-head">
-              <div className="card-title">Distribuição de assinaturas</div>
-              <span className="small muted">{subscriptions.length} barbearia(s)</span>
-            </div>
-            <div className="grid grid-4">
-              {(['trialing', 'active', 'past_due', 'cancelled'] as const).map((status) => {
-                const count = subscriptions.filter((s) => s.status === status).length
-                const percent = subscriptions.length ? Math.round((count / subscriptions.length) * 100) : 0
-                return (
-                  <div key={status}>
-                    <div className="row between small" style={{ marginBottom: 5 }}>
-                      <SubscriptionBadge status={status} />
-                      <strong>{count}</strong>
-                    </div>
-                    <div className="bar-track">
-                      <div className="bar-fill" style={{ width: `${Math.max(3, percent)}%` }} />
-                    </div>
+            <div className="card card-pad">
+              <div className="card-head">
+                <div>
+                  <div className="card-title">Situação das barbearias</div>
+                  <span className="small muted">{stats.tenants_total} cadastrada(s)</span>
+                </div>
+                <span className="stat-icon">
+                  <Power size={18} />
+                </span>
+              </div>
+              <div className="grid grid-2">
+                <div>
+                  <div className="row between small" style={{ marginBottom: 5 }}>
+                    <span>Ativas</span>
+                    <strong>{stats.tenants_active}</strong>
                   </div>
-                )
-              })}
-            </div>
-            <div className="small muted" style={{ marginTop: 14 }}>
-              Último acesso administrativo registrado: {logs[0] ? formatDateTime(logs[0].created_at) : '—'}
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill"
+                      style={{ width: `${stats.tenants_total ? Math.max(3, Math.round((stats.tenants_active / stats.tenants_total) * 100)) : 0}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="row between small" style={{ marginBottom: 5 }}>
+                    <span>Suspensas ou inativas</span>
+                    <strong>{inactive}</strong>
+                  </div>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill"
+                      style={{ width: `${stats.tenants_total ? Math.max(3, Math.round((inactive / stats.tenants_total) * 100)) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="small muted" style={{ marginTop: 14 }}>
+                Último acesso administrativo registrado: {logs[0] ? formatDateTime(logs[0].created_at) : '—'}
+              </div>
+              <div className="alert alert-info" style={{ marginTop: 14 }}>
+                A plataforma não processa cobranças nem pagamentos online. O controle financeiro de cada barbearia é feito dentro do próprio
+                painel.
+              </div>
             </div>
           </div>
         </div>

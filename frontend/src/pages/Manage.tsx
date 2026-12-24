@@ -131,7 +131,7 @@ export function ManageAppointments() {
   const [editTarget, setEditTarget] = useState<PublicAppointment | null>(null)
   const [editName, setEditName] = useState('')
   const [editEmail, setEditEmail] = useState('')
-  const [editConsentWhatsapp, setEditConsentWhatsapp] = useState(true)
+  const [editConsentEmail, setEditConsentEmail] = useState(true)
   const [editConsentMarketing, setEditConsentMarketing] = useState(false)
   const [editError, setEditError] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
@@ -233,7 +233,7 @@ export function ManageAppointments() {
     setEditTarget(item)
     setEditName(item.customer_name)
     setEditEmail('')
-    setEditConsentWhatsapp(true)
+    setEditConsentEmail(true)
     setEditConsentMarketing(false)
     setEditError('')
   }
@@ -255,7 +255,7 @@ export function ManageAppointments() {
       const body: Record<string, unknown> = {
         token: editTarget.manage_token,
         name: editName.trim(),
-        consent_whatsapp: editConsentWhatsapp,
+        consent_email: editConsentEmail,
         consent_marketing: editConsentMarketing,
       }
       if (editEmail.trim()) body.email = editEmail.trim()
@@ -401,7 +401,7 @@ export function ManageAppointments() {
                   Informe o telefone usado no agendamento e o código de referência de 8 caracteres (ex.: <span className="mono">ABCD2345</span>).
                 </p>
                 <div className="stack" style={{ gap: 14 }}>
-                  <Field label="Telefone / WhatsApp">
+                  <Field label="Telefone">
                     <input
                       className="input"
                       aria-label="Telefone"
@@ -536,8 +536,8 @@ export function ManageAppointments() {
             </Field>
             <div className="stack" style={{ gap: 10 }}>
               <label className="checkbox-row">
-                <input type="checkbox" checked={editConsentWhatsapp} onChange={(e) => setEditConsentWhatsapp(e.target.checked)} />
-                Autorizo contato por WhatsApp sobre este agendamento
+                <input type="checkbox" checked={editConsentEmail} onChange={(e) => setEditConsentEmail(e.target.checked)} />
+                Autorizo o envio de e-mails sobre este agendamento
               </label>
               <label className="checkbox-row">
                 <input type="checkbox" checked={editConsentMarketing} onChange={(e) => setEditConsentMarketing(e.target.checked)} />

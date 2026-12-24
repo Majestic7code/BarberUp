@@ -69,7 +69,7 @@ export function PublicBooking() {
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [notes, setNotes] = useState('')
-  const [consentWhatsapp, setConsentWhatsapp] = useState(true)
+  const [consentEmail, setConsentEmail] = useState(true)
   const [consentMarketing, setConsentMarketing] = useState(false)
   const [formError, setFormError] = useState('')
 
@@ -241,7 +241,7 @@ export function PublicBooking() {
           customer_email: email.trim() || null,
           notes: notes.trim() || null,
           consent_marketing: consentMarketing,
-          consent_whatsapp: consentWhatsapp,
+          consent_email: consentEmail,
         },
       })
       setCreated(result)
@@ -389,11 +389,6 @@ export function PublicBooking() {
               {tenant.phone ? (
                 <span className="row" style={{ gap: 6 }}>
                   <Phone size={14} /> {tenant.phone}
-                </span>
-              ) : null}
-              {tenant.whatsapp ? (
-                <span className="row" style={{ gap: 6 }}>
-                  WhatsApp {tenant.whatsapp}
                 </span>
               ) : null}
             </div>
@@ -685,10 +680,10 @@ export function PublicBooking() {
                         required
                       />
                     </Field>
-                    <Field label="Telefone / WhatsApp">
+                    <Field label="Telefone">
                       <input
                         className="input"
-                        aria-label="Telefone / WhatsApp"
+                        aria-label="Telefone"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="(11) 99999-9999"
@@ -721,8 +716,8 @@ export function PublicBooking() {
                   </div>
                   <div className="stack" style={{ gap: 10, marginTop: 14 }}>
                     <label className="checkbox-row">
-                      <input type="checkbox" checked={consentWhatsapp} onChange={(e) => setConsentWhatsapp(e.target.checked)} />
-                      Autorizo contato por WhatsApp sobre este agendamento (confirmação, lembretes e alterações).
+                      <input type="checkbox" checked={consentEmail} onChange={(e) => setConsentEmail(e.target.checked)} />
+                      Autorizo o envio de e-mails sobre este agendamento (confirmação, lembretes e alterações).
                     </label>
                     <label className="checkbox-row">
                       <input type="checkbox" checked={consentMarketing} onChange={(e) => setConsentMarketing(e.target.checked)} />
@@ -786,7 +781,7 @@ export function PublicBooking() {
                     ) : null}
                     <dt>Comunicação</dt>
                     <dd>
-                      WhatsApp: {consentWhatsapp ? 'autorizado' : 'não autorizado'} · Marketing: {consentMarketing ? 'autorizado' : 'não autorizado'}
+                      E-mail: {consentEmail ? 'autorizado' : 'não autorizado'} · Marketing: {consentMarketing ? 'autorizado' : 'não autorizado'}
                     </dd>
                   </dl>
                   <div className="alert alert-info" style={{ marginTop: 16 }}>

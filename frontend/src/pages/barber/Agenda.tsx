@@ -902,7 +902,7 @@ export function BarberAgenda() {
               <Field label="Nome do cliente">
                 <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} required placeholder="Nome completo" />
               </Field>
-              <Field label="Telefone / WhatsApp">
+              <Field label="Telefone">
                 <input className="input" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} required placeholder="(11) 99999-9999" />
               </Field>
               <Field label="E-mail (opcional)" className="span-2">

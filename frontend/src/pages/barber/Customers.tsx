@@ -26,7 +26,7 @@ interface CustomerForm {
   email: string
   notes: string
   consent_marketing: boolean
-  consent_whatsapp: boolean
+  consent_email: boolean
 }
 
 const EMPTY_FORM: CustomerForm = {
@@ -35,7 +35,7 @@ const EMPTY_FORM: CustomerForm = {
   email: '',
   notes: '',
   consent_marketing: false,
-  consent_whatsapp: true,
+  consent_email: true,
 }
 
 export function BarberCustomers() {
@@ -102,7 +102,7 @@ export function BarberCustomers() {
       email: customer.email || '',
       notes: customer.notes || '',
       consent_marketing: customer.consent_marketing,
-      consent_whatsapp: customer.consent_whatsapp,
+      consent_email: customer.consent_email,
     })
     setFormError('')
     setModalOpen(true)
@@ -123,7 +123,7 @@ export function BarberCustomers() {
         email: form.email.trim() || null,
         notes: form.notes.trim() || null,
         consent_marketing: form.consent_marketing,
-        consent_whatsapp: form.consent_whatsapp,
+        consent_email: form.consent_email,
       }
       if (editing) {
         await api(`/barber/customers/${editing.id}`, { method: 'PATCH', tenantId, body })
@@ -279,9 +279,9 @@ export function BarberCustomers() {
                     <td className="nowrap">{customer.last_visit_at ? formatDate(customer.last_visit_at) : '—'}</td>
                     <td>
                       <div className="row" style={{ gap: 4 }}>
-                        {customer.consent_whatsapp ? <Badge tone="success">WhatsApp</Badge> : null}
+                        {customer.consent_email ? <Badge tone="success">E-mail</Badge> : null}
                         {customer.consent_marketing ? <Badge tone="info">Marketing</Badge> : null}
-                        {!customer.consent_whatsapp && !customer.consent_marketing ? <span className="small muted">—</span> : null}
+                        {!customer.consent_email && !customer.consent_marketing ? <span className="small muted">—</span> : null}
                       </div>
                     </td>
                     <td>
@@ -310,7 +310,7 @@ export function BarberCustomers() {
             <Field label="Nome completo" className="span-2">
               <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             </Field>
-            <Field label="Telefone / WhatsApp">
+            <Field label="Telefone">
               <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required placeholder="(11) 99999-9999" />
             </Field>
             <Field label="E-mail (opcional)">
@@ -322,8 +322,8 @@ export function BarberCustomers() {
           </div>
           <div className="stack" style={{ gap: 10 }}>
             <label className="checkbox-row">
-              <input type="checkbox" checked={form.consent_whatsapp} onChange={(e) => setForm({ ...form, consent_whatsapp: e.target.checked })} />
-              Autoriza contato por WhatsApp sobre este agendamento
+              <input type="checkbox" checked={form.consent_email} onChange={(e) => setForm({ ...form, consent_email: e.target.checked })} />
+              Autoriza o envio de e-mails sobre este agendamento e atendimentos
             </label>
             <label className="checkbox-row">
               <input type="checkbox" checked={form.consent_marketing} onChange={(e) => setForm({ ...form, consent_marketing: e.target.checked })} />
@@ -347,7 +347,7 @@ export function BarberCustomers() {
             <div className="row between row-wrap">
               <div className="row row-wrap">
                 {detail.anonymized_at ? <Badge tone="neutral">Anonimizado em {formatDateTime(detail.anonymized_at)}</Badge> : <Badge tone="success">Cadastro ativo</Badge>}
-                {detail.consent_whatsapp ? <Badge tone="info">WhatsApp autorizado</Badge> : <Badge tone="neutral">Sem WhatsApp</Badge>}
+                {detail.consent_email ? <Badge tone="info">E-mail autorizado</Badge> : <Badge tone="neutral">Sem e-mail</Badge>}
                 {detail.consent_marketing ? <Badge tone="gold">Marketing autorizado</Badge> : null}
               </div>
               <div className="row row-wrap">

@@ -204,14 +204,7 @@ export const METHOD_LABELS: Record<string, string> = {
 export const SOURCE_LABELS: Record<string, string> = {
   public: 'Página pública',
   panel: 'Painel',
-}
-
-export const SUBSCRIPTION_LABELS: Record<string, string> = {
-  trialing: 'Em teste',
-  active: 'Ativa',
-  past_due: 'Inadimplente',
-  cancelled: 'Cancelada',
-  suspended: 'Suspensa',
+  client: 'Área do cliente',
 }
 
 export const PAYMENT_STATUS_LABELS: Record<string, string> = {
@@ -230,17 +223,10 @@ export const PAYMENT_STATUS_TONES: Record<string, string> = {
   failed: 'danger',
 }
 
-export const SUBSCRIPTION_TONES: Record<string, string> = {
-  trialing: 'info',
-  active: 'success',
-  past_due: 'warning',
-  cancelled: 'danger',
-  suspended: 'danger',
-}
-
 export const NOTIFICATION_LABELS: Record<string, string> = {
   pending: 'Na fila',
   not_configured: 'Não configurado',
+  delivered: 'Entregue',
   sent: 'Enviado',
   failed: 'Falhou',
 }
@@ -248,6 +234,7 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
 export const NOTIFICATION_TONES: Record<string, string> = {
   pending: 'warning',
   not_configured: 'neutral',
+  delivered: 'success',
   sent: 'success',
   failed: 'danger',
 }
@@ -255,12 +242,11 @@ export const NOTIFICATION_TONES: Record<string, string> = {
 export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   booking_created: 'Agendamento recebido',
   booking_confirmed: 'Agendamento confirmado',
+  booking_cancelled: 'Agendamento cancelado',
+  booking_rescheduled: 'Horário alterado',
+  booking_reminder: 'Lembrete de atendimento',
   new_appointment: 'Novo agendamento (equipe)',
-  appointment_cancelled: 'Cancelamento',
-  appointment_rescheduled: 'Reagendamento',
-  appointment_completed: 'Atendimento concluído',
-  appointment_reminder: 'Lembrete',
-  payment_received: 'Pagamento recebido',
+  password_reset: 'Redefinição de senha',
 }
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -270,16 +256,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'auth.password_reset': 'Senha redefinida',
   'auth.password_reset_requested': 'Redefinição de senha solicitada',
   'auth.password_reset_by_cli': 'Senha redefinida via CLI',
+  'client.registered': 'Conta de cliente criada',
+  'client.login': 'Login de cliente realizado',
   'tenant.created': 'Barbearia criada',
   'tenant.updated': 'Barbearia atualizada',
   'tenant.suspended': 'Barbearia suspensa',
   'tenant.reactivated': 'Barbearia reativada',
-  'subscription.updated': 'Assinatura atualizada',
-  'subscription.payment_recorded': 'Pagamento de assinatura registrado',
-  'subscription_payment.recorded': 'Pagamento de assinatura registrado',
-  'plan.created': 'Plano criado',
-  'plan.updated': 'Plano atualizado',
-  'plans.default_seeded': 'Planos padrão criados',
+  'tenant.owner_provisioned': 'Dono e barbearia provisionados via CLI',
   'platform.superadmin_provisioned': 'Superadministrador provisionado',
   'platform_settings.updated': 'Configurações da plataforma atualizadas',
   'user.status_changed': 'Status de usuário alterado',
@@ -300,6 +283,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'customer.exported': 'Dados do cliente exportados',
   'appointment.created': 'Agendamento criado no painel',
   'appointment.public_created': 'Agendamento criado pelo cliente',
+  'appointment.client_created': 'Agendamento criado na área do cliente',
+  'appointment.client_cancelled': 'Agendamento cancelado na área do cliente',
+  'appointment.client_rescheduled': 'Agendamento reagendado na área do cliente',
   'appointment.updated': 'Agendamento reagendado',
   'appointment.status_changed': 'Status do agendamento alterado',
   'appointment.public_cancelled': 'Agendamento cancelado pelo cliente',

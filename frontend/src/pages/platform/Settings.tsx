@@ -141,8 +141,9 @@ export function PlatformSettings() {
         <div className="alert alert-info" role="note">
           <AtSign size={16} style={{ flexShrink: 0 }} />
           <span>
-            As integrações externas (Stripe, SMTP, WhatsApp Cloud API e Sentry) são configuradas exclusivamente por variáveis de
-            ambiente no backend. Sem credenciais, o sistema informa “não configurado” e não simula envios nem cobranças.
+            As integrações externas (SMTP de e-mail e Sentry) são configuradas exclusivamente por variáveis de ambiente no backend. Sem
+            credenciais, o sistema informa “não configurado” e não simula envios. As notificações internas da central in-app funcionam
+            independentemente do SMTP.
           </span>
         </div>
 

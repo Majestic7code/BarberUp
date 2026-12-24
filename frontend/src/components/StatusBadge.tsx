@@ -7,16 +7,10 @@ import {
   PAYMENT_STATUS_TONES,
   STATUS_LABELS,
   STATUS_TONES,
-  SUBSCRIPTION_LABELS,
-  SUBSCRIPTION_TONES,
 } from '../lib/format'
 
 export function StatusBadge({ status }: { status: string }) {
   return <Badge tone={STATUS_TONES[status] || 'neutral'}>{STATUS_LABELS[status] || status}</Badge>
-}
-
-export function SubscriptionBadge({ status }: { status: string }) {
-  return <Badge tone={SUBSCRIPTION_TONES[status] || 'neutral'}>{SUBSCRIPTION_LABELS[status] || status}</Badge>
 }
 
 export function PaymentStatusBadge({ status }: { status: string }) {

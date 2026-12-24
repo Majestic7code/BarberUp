@@ -31,22 +31,6 @@ export interface MeResponse {
   tenants: TenantMembership[]
 }
 
-export interface Plan {
-  id: number
-  name: string
-  slug: string
-  description: string | null
-  price_cents: number
-  billing_interval: 'monthly' | 'yearly'
-  max_professionals: number
-  max_services: number
-  max_appointments_per_month: number
-  trial_days: number
-  features: string[]
-  is_active: boolean
-  created_at: string
-}
-
 export interface Tenant {
   id: number
   name: string
@@ -54,7 +38,6 @@ export interface Tenant {
   description: string | null
   logo_url: string | null
   phone: string | null
-  whatsapp: string | null
   email: string | null
   address: string | null
   city: string | null
@@ -62,46 +45,9 @@ export interface Tenant {
   postal_code: string | null
   timezone: string
   status: 'active' | 'suspended' | 'cancelled'
-  plan_id?: number | null
-  plan_name?: string | null
-  subscription_status?: string | null
   professionals_count?: number
   customers_count?: number
   appointments_count?: number
-  created_at: string
-}
-
-export interface Subscription {
-  id: number
-  tenant_id: number
-  tenant_name: string
-  plan_id: number
-  plan_name: string
-  status: 'trialing' | 'active' | 'past_due' | 'cancelled' | 'suspended'
-  price_cents: number
-  billing_interval: string
-  started_at: string
-  trial_ends_at: string | null
-  current_period_start: string | null
-  current_period_end: string | null
-  cancel_at_period_end: boolean
-  gateway: string
-  gateway_subscription_id: string | null
-}
-
-export interface SubscriptionPayment {
-  id: number
-  tenant_id: number
-  tenant_name: string
-  subscription_id: number | null
-  amount_cents: number
-  currency: string
-  status: string
-  gateway: string
-  gateway_ref: string | null
-  period_start: string | null
-  period_end: string | null
-  paid_at: string | null
   created_at: string
 }
 
@@ -112,12 +58,6 @@ export interface PlatformStats {
   users_total: number
   customers_total: number
   appointments_total: number
-  subscriptions_active: number
-  subscriptions_trialing: number
-  subscriptions_past_due: number
-  subscriptions_cancelled: number
-  mrr_cents: number
-  revenue_received_cents: number
 }
 
 export interface PlatformUser {
@@ -169,7 +109,6 @@ export interface Barbershop {
   description: string | null
   logo_url: string | null
   phone: string | null
-  whatsapp: string | null
   email: string | null
   address: string | null
   city: string | null
@@ -206,12 +145,13 @@ export interface Professional {
 
 export interface Customer {
   id: number
+  user_id: number | null
   name: string
   email: string | null
   phone: string
   notes: string | null
   consent_marketing: boolean
-  consent_whatsapp: boolean
+  consent_email: boolean
   anonymized_at: string | null
   created_at: string
   updated_at: string
@@ -326,6 +266,10 @@ export interface FinanceSummary {
 
 export interface NotificationItem {
   id: number
+  tenant_id: number | null
+  tenant_name: string | null
+  user_id: number | null
+  appointment_id: number | null
   type: string
   channel: string
   recipient: string
@@ -337,17 +281,21 @@ export interface NotificationItem {
   last_error: string | null
   created_at: string
   sent_at: string | null
+  read_at: string | null
+}
+
+export interface NotificationPage extends Paged<NotificationItem> {
+  unread: number
 }
 
 export interface ProviderStatus {
-  whatsapp_configured: boolean
   email_configured: boolean
-  stripe_configured: boolean
   mode: string
   pending_count: number
   not_configured_count: number
   sent_count: number
   failed_count: number
+  in_app_count: number
 }
 
 export interface BusinessHour {
@@ -378,13 +326,21 @@ export interface ScheduleBlock {
   reason: string | null
 }
 
+export interface PublicTenantSummary {
+  name: string
+  slug: string
+  description: string | null
+  logo_url: string | null
+  city: string | null
+  state: string | null
+}
+
 export interface PublicTenant {
   name: string
   slug: string
   description: string | null
   logo_url: string | null
   phone: string | null
-  whatsapp: string | null
   email: string | null
   address: string | null
   city: string | null
@@ -434,4 +390,62 @@ export interface PublicAppointmentCreated {
   timezone: string
   manage_token: string
   manage_url: string
+}
+
+/* ----------------------------- Área do cliente ----------------------------- */
+
+export interface ClientShop {
+  tenant_id: number
+  name: string
+  slug: string
+  customer_id: number
+  logo_url: string | null
+  city: string | null
+  state: string | null
+}
+
+export interface ClientMe {
+  user: User
+  shops: ClientShop[]
+}
+
+export interface ClientAppointment {
+  id: number
+  reference: string
+  status: AppointmentStatus
+  start_at: string
+  end_at: string
+  price_cents: number
+  service_id: number
+  service_name: string
+  service_duration_minutes: number
+  professional_id: number
+  professional_name: string
+  tenant_id: number
+  tenant_name: string
+  tenant_slug: string
+  logo_url: string | null
+  timezone: string
+  customer_name: string
+  customer_phone: string
+  notes: string | null
+  cancellation_reason: string | null
+  can_cancel: boolean
+  can_reschedule: boolean
+  cancellation_min_hours: number
+  created_at: string
+}
+
+export interface AvailabilitySlot {
+  start_at: string
+  end_at: string
+  label: string
+}
+
+export interface AvailabilityResponse {
+  date: string
+  timezone: string
+  service_id: number
+  professional_id: number
+  slots: AvailabilitySlot[]
 }

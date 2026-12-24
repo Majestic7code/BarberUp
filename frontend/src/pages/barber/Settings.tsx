@@ -13,7 +13,6 @@ interface ShopForm {
   slug: string
   description: string
   phone: string
-  whatsapp: string
   email: string
   address: string
   city: string
@@ -70,7 +69,6 @@ export function BarberSettings() {
       slug: data.slug,
       description: data.description || '',
       phone: data.phone || '',
-      whatsapp: data.whatsapp || '',
       email: data.email || '',
       address: data.address || '',
       city: data.city || '',
@@ -113,7 +111,6 @@ export function BarberSettings() {
         slug: form.slug.trim(),
         description: form.description.trim() || null,
         phone: form.phone.trim() || null,
-        whatsapp: form.whatsapp.trim() || null,
         email: form.email.trim() || null,
         address: form.address.trim() || null,
         city: form.city.trim() || null,
@@ -219,9 +216,6 @@ export function BarberSettings() {
             </Field>
             <Field label="Telefone">
               <input className="input" value={form.phone} disabled={!canWrite} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="(11) 3333-4444" />
-            </Field>
-            <Field label="WhatsApp">
-              <input className="input" value={form.whatsapp} disabled={!canWrite} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="(11) 99999-9999" />
             </Field>
             <Field label="E-mail">
               <input type="email" className="input" value={form.email} disabled={!canWrite} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="contato@barbearia.com" />
