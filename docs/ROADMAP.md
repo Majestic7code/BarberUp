@@ -4,31 +4,35 @@
 
 ### Backend
 - [x] FastAPI + SQLAlchemy 2 + Pydantic v2 + pydantic-settings + Alembic
-- [x] 24 tabelas com `tenant_id`, índices, constraints e migração inicial versionada
+- [x] 24 tabelas com `tenant_id`, índices, constraints e migrações versionadas (`66bd6eb26592`, `9b3f5c7d1a20`)
 - [x] Autenticação Argon2 + JWT curto + refresh opaco rotativo em cookie `httpOnly`
-- [x] Lockout, rate limiting (geral/auth/público), headers de segurança, CORS allowlist, request id, logs estruturados
+- [x] Lockout, rate limiting (geral/auth/public-booking), headers de segurança, CORS allowlist, request id, logs estruturados
 - [x] Multi-tenancy validado em `tenant_members` + RBAC owner/manager/barber/superadmin
-- [x] Hair shop settings, horários de funcionamento, expediente por profissional, bloqueios
-- [x] Catálogo de serviços e profissionais + vínculo de serviços + limites de plano
-- [x] Agenda: disponibilidade real, criação manual, ciclo de vida completo, histórico, edição, sobreposição bloqueada no banco
+- [x] Contas de cliente self-service (`/api/client/*`): cadastro, login, recuperação de senha, vínculo a `Customer`, agendamentos próprios, cancelamento/reagendamento com regras da barbearia
+- [x] Central de notificações in-app (equipe e cliente) com contador de não lidas, marcar lida/todas e isolamento por usuário/tenant
+- [x] E-mails transacionais via SMTP real (`smtplib`) com fila, retry/backoff, status `not_configured` sem SMTP, lembretes e redefinição de senha; teste com SMTP mockado
+- [x] Remoção de checkout/Stripe/assinaturas SaaS e WhatsApp Cloud API (rotas, dependências, config, UI, consentimento ativo); dados legados preservados
+- [x] Financeiro interno manual: recebidos, pendentes, despesas, lucro, CSV com sanitização, sem chamadas a gateway
+- [x] Provisionamento inicial: `create-tenant-owner` (dono + barbearia + vínculo + horários padrão + auditoria, sem senha padrão) e `create-superadmin`
+- [x] Catálogo de serviços e profissionais, horários, bloqueios, agenda com disponibilidade real e sobreposição bloqueada no banco
 - [x] Página pública: dados, disponibilidade, booking em 7 etapas, gerenciamento seguro, edição, cancelamento, lookup com rotação de token
 - [x] CRM de clientes: busca, histórico, exportação LGPD, anonimização
-- [x] Financeiro: pagamentos, despesas, resumo, CSV com sanitização
-- [x] Notificações: fila persistente, retry com backoff, status real dos provedores (`configured`/`not_configured`), SMTP e WhatsApp Cloud API implementados
-- [x] Plataforma: estatísticas/MRR, tenants, planos, assinaturas, checkout Stripe, webhook idempotente, pagamentos manuais, usuários, auditoria, configurações
-- [x] CLI: `init-db`, `seed-plans`, `create-superadmin`, `reset-password`, `import-legacy`, `seed-demo`, `process-notifications`, `send-reminders`
+- [x] Plataforma: estatísticas (6 indicadores), tenants, usuários, auditoria, configurações — sem planos/assinaturas/checkout
+- [x] CLI: `init-db`, `create-superadmin`, `create-tenant-owner`, `reset-password`, `import-legacy`, `seed-demo`, `process-notifications`, `send-reminders`
 - [x] Health/readiness, Sentry opcional
-- [x] Testes: 49 testes pytest passando; ruff sem achados
+- [x] Testes: **59 testes pytest passando**; ruff sem achados
 
 ### Frontend
 - [x] React 18 + TypeScript + Vite 6 + React Router 6 + Lucide
 - [x] Design system preto/dourado/creme, fontes Inter/Manrope, responsivo mobile-first
-- [x] Landing, login, esqueci/redefinir senha, privacidade
+- [x] Landing com dois caminhos separados (cliente / barbeiro) e dois blocos de recursos, redirecionando autenticados para sua área
+- [x] Login da equipe (`/login`), login/cadastro/recuperação do cliente (`/cliente/login`, `/cliente/cadastro`), privacidade
+- [x] Área do cliente `/cliente` (agendamentos, agendar, notificações)
 - [x] Página pública `/b/:slug` (wizard 7 etapas) e `/meus-agendamentos`
-- [x] Painel da barbearia `/app` (10 telas) com RBAC na navegação e dados reais
-- [x] Painel da plataforma `/plataforma` (7 telas)
-- [x] Lint sem erros, `tsc --noEmit && vite build` OK
-- [x] E2E Playwright/Chrome: 5 fluxos passando
+- [x] Painel da barbearia `/app` (visão geral, agenda, serviços, profissionais, horários, clientes, financeiro, notificações com central/fila, configurações, auditoria) com RBAC na navegação e dados reais
+- [x] Painel da plataforma `/plataforma` (visão geral, barbearias, usuários, auditoria, configurações)
+- [x] Lint sem erros, `tsc --noEmit` sem erros, `vite build` OK
+- [x] E2E Playwright/Chrome: **11 fluxos passando** (inclui cliente, barbeiro, dono e superadmin)
 
 ### Deploy e documentação
 - [x] `.gitignore`, `.env.example`, `.env.development.example`, `.dockerignore`
@@ -36,36 +40,35 @@
 - [x] `DEPLOYMENT.md`, `README.md`, auditoria do projeto, arquitetura, auditoria de segurança, roadmap, fluxo Git
 
 ### Integrações externas
-- [x] Código implementado para PostgreSQL/`psycopg`, Stripe, SMTP, WhatsApp Cloud API, Sentry
-- [ ] **Execução real com credenciais/serviços** (não disponíveis neste ambiente): PostgreSQL em runtime (Docker/psql), Stripe sandbox, SMTP real, WhatsApp real, Sentry DSN. O sistema reporta explicitamente `not_configured`/503 sem credenciais.
+- [x] Código implementado para PostgreSQL/`psycopg`, SMTP real e Sentry
+- [ ] **Execução real com credenciais/serviços** (não disponíveis neste ambiente): PostgreSQL em runtime (Docker/psql), SMTP real, Sentry DSN. O sistema reporta explicitamente `not_configured` sem credenciais.
 
 ## Pendências imediatas (pré-go-live)
 
-1. **Validar PostgreSQL em runtime**: subir `docker compose`, rodar `alembic upgrade head`, confirmar `btree_gist` + constraint de exclusão de agenda, executar backup/restore de teste. (Código pronto, execução pendente.)
-2. **Provisionar superadmin** no ambiente de produção via CLI/`SUPERADMIN_*` (nunca senha padrão).
+1. **Validar PostgreSQL em runtime**: subir `docker compose`, rodar `alembic upgrade head` (incluindo `9b3f5c7d1a20`), confirmar `btree_gist` + constraint de exclusão de agenda, executar backup/restore de teste. (Código pronto, execução pendente.)
+2. **Provisionar superadmin e primeiro dono/barbearia** no ambiente de produção via CLI (`create-superadmin`, `create-tenant-owner`, nunca senha padrão).
 3. **Ativar TLS/domínio** e definir `COOKIE_SECURE=true`, `CORS_ORIGINS`, `FRONTEND_URL`, `PUBLIC_BASE_URL`.
-4. **Integrações**: configurar SMTP, WhatsApp Cloud API, Stripe (checkout + webhook assinado) e Sentry em staging, validar fluxos ponta a ponta e só então promover.
+4. **Integrações**: configurar SMTP (e Sentry, se desejado) em staging, validar envio real, reset de senha, lembretes e fila ponta a ponta e só então promover.
 5. **Agendador de notificações**: configurar cron/worker (`process-notifications` a cada 5 min; `send-reminders` diário) ou evoluir para fila externa.
-6. **CI/CD**: rodar em pipeline `ruff`, `pytest`, `npm run lint`, `npm run build`, Playwright e (idealmente) `pip-audit`/`npm audit`; deploy com migração como job separado.
-7. **Git**: revisar alterações locais, commitar em branch e abrir PR; nunca force-push nem push automático não revisado.
+6. **CI/CD**: rodar em pipeline `ruff`, `pytest`, `npm run lint`, `tsc --noEmit`, `npm run build`, Playwright e (idealmente) `pip-audit`/`npm audit`; deploy com migração como job separado.
+7. **Git**: revisar alterações locais, commitar na branch `feat/gestao-sem-checkout-acesso-notificacoes` e abrir PR; nunca force-push nem push automático não revisado.
 
 ## Próximos passos de produto (evolução)
 
 ### Curto prazo
 - MFA (TOTP) para superadmin e owner.
 - Worker/agendador dedicado para notificações (Celery/RQ/arq ou cron) e templates de mensagem por tenant.
-- Envio automático do link de reset de senha quando SMTP ativo (já implementado) com testes de integração com servidor SMTP fake (ex.: MailHog/aiosmtpd).
+- Testes de integração com servidor SMTP fake (ex.: MailHog/aiosmtpd) além do mock atual.
 - Rate limiting distribuído (Redis) para múltiplas réplicas e revogação de access token por `jti`.
-- Convites de equipe (hoje o superadmin/owner cria/provisiona conforme fluxo atual; convite por e-mail é evolução).
-- Upload de logo/avatar por tenant (storage S3/R2) — hoje a marca é textual/paleta.
+- Convites de equipe por e-mail (hoje a equipe é criada pelo superadmin/CLI).
+- Upload de logo/avatar por tenant (storage S3/R2).
 
 ### Médio prazo
-- Comissões de profissionais e repasses automatizados a partir de pagamentos.
+- Comissões de profissionais e repasses a partir dos pagamentos manuais.
 - Relatórios avançados (ocupação, retenção, ticket médio, no-show) e exportações adicionais.
-- Pagamentos presenciais integrados (Pix/cartão via PSP) além do registro manual.
-- Assinaturas recorrentes com portal do cliente Stripe e upgrade/downgrade self-service.
-- Webhooks de saída e API pública para integrações de terceiros.
+- Notificações push/web e preferências granulares de comunicação por cliente.
 - Auditoria com retenção configurável e exportação.
+- Se um dia houver cobrança online, fazê-la como módulo isolado, opcional e auditado (hoje fora de escopo).
 
 ### Longo prazo
 - Aplicativo mobile (PWA primeiro; React Native depois) com push notifications.
@@ -75,10 +78,10 @@
 
 ## Critérios de pronto para produção
 
-- [ ] PostgreSQL validado em staging com backup/restore testado.
+- [ ] PostgreSQL validado em staging com backup/restore testado e migração `9b3f5c7d1a20` aplicada.
 - [ ] HTTPS + cookies `Secure` + CORS restrito + segredo forte em secret manager.
-- [ ] Superadmin provisionado via CLI; credenciais de teste removidas.
-- [ ] SMTP/WhatsApp/Stripe/Sentry configurados e validados (ou explicitamente aceitos como desabilitados).
+- [ ] Superadmin e primeiro dono/barbearia provisionados via CLI; credenciais de teste removidas.
+- [ ] SMTP (e Sentry, se usado) configurados e validados — ou explicitamente aceitos como desabilitados.
 - [ ] Worker/cron de notificações ativo.
 - [ ] Testes backend, frontend e E2E verdes no CI.
 - [ ] Plano de monitoramento/alertas e resposta a incidentes definido.

@@ -1,8 +1,10 @@
 # Deploy e operação — BarbaFlow
 
-Este documento cobre o deploy de produção, migrações, backup/restauração, ativação das integrações externas e o que **ainda não foi executado** neste ambiente.
+Este documento cobre o deploy de produção, migrações, backup/restauração, provisionamento inicial, ativação das integrações externas e o que **ainda não foi executado** neste ambiente.
 
-> **Honestidade operacional:** todo o código de deploy está no repositório (Dockerfiles, `docker-compose.yml`, Nginx, Alembic, health checks), porém **Docker, PostgreSQL, Stripe, SMTP, WhatsApp Cloud API e Sentry não foram executados com credenciais reais** neste ambiente. O que foi realmente validado localmente: SQLite, backend pytest (49 testes), ruff, lint, `tsc`/`vite build`, Alembic e Playwright E2E (5 fluxos, Chrome). Nada é simulado: sem credenciais as integrações respondem/registram explicitamente `not_configured` ou HTTP 503.
+> **Honestidade operacional:** todo o código de deploy está no repositório (Dockerfiles, `docker-compose.yml`, Nginx, Alembic, health checks), porém **Docker, PostgreSQL, SMTP real e Sentry não foram executados com credenciais/serviços reais** neste ambiente. O que foi realmente validado localmente: SQLite, backend pytest (**59 testes**), ruff, ESLint, `tsc --noEmit`, `vite build`, Alembic (roundtrip upgrade/downgrade em SQLite temporário) e Playwright E2E (**11 fluxos**, Chrome). Nada é simulado: sem credenciais as integrações registram explicitamente `not_configured`; não existe checkout/pagamento online nem WhatsApp no produto.
+>
+> **Escopo atual do produto:** gestão de barbearias com agendamento online, conta própria de cliente, central de notificações in-app, e-mails transacionais via SMTP e controle financeiro **interno e manual**. Não há cobrança online, assinaturas SaaS, gateway de pagamento nem integração com WhatsApp.
 
 ## 1. Pré-requisitos de produção
 
@@ -14,11 +16,11 @@ Este documento cobre o deploy de produção, migrações, backup/restauração, 
 | `JWT_SECRET` | string aleatória com ≥ 32 caracteres, sem conter `dev`/`change` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
 | `COOKIE_SECURE` | `true` (HTTPS obrigatório; cookies de refresh `httpOnly`, `SameSite=lax`, path `/api/auth`) |
 | `CORS_ORIGINS` | allowlist separada por vírgulas, sem `*` (ex.: `https://app.seudominio.com.br`) |
-| `FRONTEND_URL` / `PUBLIC_BASE_URL` | URL pública do frontend (links de e-mail, cancelamento e retorno do Stripe) |
+| `FRONTEND_URL` / `PUBLIC_BASE_URL` | URL pública do frontend (links de e-mail, redefinição de senha e gerenciamento de agendamento) |
 | `TRUST_PROXY_HEADERS` | `true` apenas atrás de proxy reverso confiável (IP real/rate limit) |
 | PostgreSQL | 15+ (testado em código para 16; extensão `btree_gist` disponível no pacote `postgresql-contrib`/imagem oficial) |
 
-Todas as variáveis estão em [`.env.example`](.env.example). **Nunca comite `.env`**; injete segredos via secret manager/CI.
+Todas as variáveis estão em [`.env.example`](.env.example). **Nunca comite `.env`**; injete segredos via secret manager/CI. Não existem variáveis de Stripe, checkout ou WhatsApp.
 
 ## 2. Opção A — Docker Compose (PostgreSQL + backend + Nginx)
 
@@ -29,7 +31,7 @@ git clone https://github.com/Majestic7code/BarberUp.git barbaflow
 cd barbaflow
 cp .env.example .env
 # Edite .env: POSTGRES_PASSWORD, JWT_SECRET, CORS_ORIGINS, FRONTEND_URL, PUBLIC_BASE_URL,
-# COOKIE_SECURE=true, HTTP_PORT (ex.: 8080 atrás de proxy TLS) e integrações desejadas.
+# COOKIE_SECURE=true, HTTP_PORT (ex.: 8080 atrás de proxy TLS) e SMTP (se desejado).
 docker compose up -d --build
 ```
 
@@ -44,7 +46,9 @@ Healthchecks:
 - Backend (interno): `GET /health` e `GET /health/ready` (também disponíveis em `/api/health` e `/api/health/ready`).
 - Nginx (externo): `GET /health` é proxiado ao backend; `GET /health/ready` verifica o banco. Não exponha `backend:8000` publicamente; publique apenas o Nginx/proxy TLS.
 
-Provisão inicial do superadmin (não há senha padrão; comando idempotente):
+### Provisão inicial (sem senha padrão)
+
+Superadmin da plataforma (comando idempotente):
 
 ```bash
 docker compose exec backend python -m app.cli create-superadmin \
@@ -53,7 +57,18 @@ docker compose exec backend python -m app.cli create-superadmin \
   --name "Super Admin"
 ```
 
-(Ou defina `SUPERADMIN_EMAIL`/`SUPERADMIN_PASSWORD` apenas no ambiente do comando e omita as flags.)
+Primeiro dono + barbearia (cria usuário dono, barbearia, horários padrão, vínculo `owner` e auditoria `tenant.owner_provisioned`; e-mail ou slug duplicados falham com código 2):
+
+```bash
+docker compose exec -e BARBAFLOW_OWNER_PASSWORD='SenhaForte#Unica123' backend \
+  python -m app.cli create-tenant-owner \
+  --shop-name "Barbearia Central" \
+  --slug barbearia-central \
+  --owner-name "João da Silva" \
+  --owner-email "joao@barbeariacentral.com"
+```
+
+(Ou passe `--owner-password` diretamente; a senha não é reimpressa na saída. A saída mostra a URL pública `/b/<slug>` e orienta o login da equipe em `/login`.)
 
 Checklist pós-subida:
 
@@ -80,12 +95,7 @@ alembic upgrade head
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips="<IP_DO_PROXY>"
 ```
 
-4. Provisione o superadmin via CLI (item 2) e, se desejado, os planos padrão:
-
-```bash
-python -m app.cli seed-plans
-```
-
+4. Provisione o superadmin e o primeiro dono/barbearia via CLI (seção 2). Não há `seed-plans`, planos, assinaturas ou checkout.
 5. Frontend: `cd frontend && npm ci && npm run build` e publique `frontend/dist` em Nginx/CDN. Configure o proxy reverso da origem do app para encaminhar `/api/` ao backend. Alternativamente, com `FRONTEND_DIST` apontando para o build, o próprio FastAPI serve o SPA (single-origin).
 
 ### Exemplo de proxy reverso (Nginx + TLS)
@@ -127,12 +137,19 @@ Não configure HSTS no Nginx se o TLS for terminado em outro ponto; o backend j�
 
 ## 4. Migrações e evolução de schema
 
-- Alembic configurado em `backend/alembic.ini` + `backend/migrations/`; migração inicial versionada `66bd6eb26592_initial_schema.py` (24 tabelas).
+- Alembic configurado em `backend/alembic.ini` + `backend/migrations/`.
+- Migrações versionadas:
+  - `66bd6eb26592_initial_schema.py` — schema inicial (24 tabelas).
+  - `9b3f5c7d1a20_client_accounts_and_in_app_notifications.py` — **aditiva e reversível**: adiciona `customers.user_id` (FK `users.id`, `ON DELETE SET NULL`, índice e único `(tenant_id, user_id)`), `customers.consent_email` (`NOT NULL`, default `true`), `notifications.user_id` (FK `users.id`, `ON DELETE CASCADE`, índice), `notifications.read_at` e índice `(user_id, read_at)`. Nenhuma tabela/registro é removido; dados existentes permanecem válidos. Downgrade remove apenas os objetos adicionados, na ordem inversa.
 - Aplicar: `alembic upgrade head` (em `backend/`).
 - Verificar: `alembic current` e `alembic heads`.
 - Nova alteração de modelo: `alembic revision --autogenerate -m "descrição"`, **revise o arquivo gerado** e teste em banco de staging antes da produção.
 - `ensure_integrity_guards()` (chamado no startup/`init_db`) garante no PostgreSQL a extensão `btree_gist` e a constraint `excl_appointments_professional_overlap` (EXCLUDE `tsrange` + `professional_id` para status ativos). Em SQLite (apenas dev/teste) cria triggers equivalentes. Portanto o usuário do banco precisa permissão para `CREATE EXTENSION` (ou peça ao DBA para criar `btree_gist` previamente).
-- Rollback de schema: `alembic downgrade -1` somente com janela de manutenção e backup verificado.
+- Rollback de schema: `alembic downgrade -1` somente com janela de manutenção e backup verificado. A migração `9b3f5c7d1a20` foi validada em roundtrip `upgrade → downgrade → upgrade` em SQLite temporário; em PostgreSQL deve ser validada em staging antes do deploy.
+
+### Dados legados preservados
+
+As tabelas `plans`, `subscriptions`, `subscription_payments` e `webhook_events`, e as colunas `tenants.whatsapp` e `customers.consent_whatsapp`, **permanecem no banco apenas para preservar dados históricos**. O código atual não as lê, escreve, expõe nem chama Stripe/WhatsApp. Não há migração destrutiva nesta entrega; uma remoção futura exigirá backup, plano de rollback e migração própria.
 
 ## 5. Backup e restauração (PostgreSQL)
 
@@ -166,7 +183,7 @@ pg_restore -h host -U usuario -d barbaflow_restore --no-owner --exit-on-error ba
 
 Boas práticas:
 
-- Faça backup antes de cada `alembic upgrade`.
+- Faça backup antes de cada `alembic upgrade` (especialmente antes de aplicar `9b3f5c7d1a20` em produção).
 - Guarde dumps criptografados em storage externo com retenção (ex.: 7 diários, 4 semanais, 12 mensais).
 - **Teste a restauração periodicamente** em ambiente separado e valide login + `/health/ready` + algumas consultas.
 - Faça também backup de segredos/variáveis (no cofre de segredos) e do código/versão (tag Git).
@@ -176,31 +193,34 @@ Boas práticas:
 | Integração | Variáveis | Passos para ativar | Sem configuração |
 | --- | --- | --- | --- |
 | PostgreSQL | `DATABASE_URL` | Provisionar banco, `alembic upgrade head` | Produção recusa iniciar com SQLite |
-| Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Criar produto/preços ou usar Checkout dinâmico já implementado; apontar webhook para `https://SEU_DOMINIO/api/webhooks/stripe` com eventos `checkout.session.completed`, `customer.subscription.*`, `invoice.*`; copiar o signing secret | Checkout retorna HTTP 503 explícito; webhook retorna 503 |
-| SMTP | `SMTP_HOST`, `SMTP_FROM`, `SMTP_PORT`, `SMTP_USE_TLS`, `SMTP_USER`, `SMTP_PASSWORD` | Usar credenciais do provedor (SES, Postmark, SendGrid SMTP etc.); testar em staging | Notificações de e-mail e token dereset ficam `not_configured`; use `reset-password` via CLI como fallback operacional |
-| WhatsApp Cloud API | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION` | App Meta Business, número aprovado, token permanente; consentimento do cliente é obrigatório no agendamento | Notificações de WhatsApp ficam `not_configured` |
+| SMTP | `SMTP_HOST`, `SMTP_FROM`, `SMTP_PORT`, `SMTP_USE_TLS`, `SMTP_USER`, `SMTP_PASSWORD` | Usar credenciais do provedor (SES, Postmark, SendGrid SMTP etc.); testar em staging | E-mails (notificações, lembretes e redefinição de senha) ficam `not_configured`; a central in-app continua funcionando; use `reset-password` via CLI como fallback operacional |
 | Sentry | `SENTRY_DSN` | Criar projeto FastAPI e definir DSN | Apenas logs estruturados JSON com `request_id` (sem relatório de erros externo) |
 
-Notas:
+Não há Stripe, checkout, cobrança online nem WhatsApp Cloud API.
 
-- Notificações são enfileiradas em `notifications`. Com SMTP/WhatsApp configurados, `POST /api/barber/notifications/process` (owner/manager) tenta o envio; falhas incrementam `attempts` com backoff exponencial (`2 ** attempts` minutos) até `max_attempts` (`failed`). Sem configuração, o status permanece `not_configured` e nenhum envio é simulado.
-- O processamento é manual/agendado pela aplicação (`CLI process-notifications`, `send-reminders`). Se quiser envio automático, inclua um cron/worker chamando o CLI a cada poucos minutos (ex.: a cada 5 min) no ambiente escolhido.
-- Webhooks Stripe são idempotentes via tabela `webhook_events` (`UNIQUE(provider, event_id)`), com verificação HMAC e tolerância de 5 minutos.
-- Tokens de redefinição de senha: quando SMTP não está configurado, o endpoint responde de forma genérica e não envia nada; o operador usa `python -m app.cli reset-password --email ... --password ...`.
+### E-mail e notificações (operação)
+
+- **Central in-app (sempre ativa):** novo agendamento gera notificação in-app para cada membro ativo da equipe (`owner`/`manager`/`barber`); confirmação, cancelamento, reagendamento e lembretes geram notificação in-app para o cliente vinculado à conta. Status `delivered`, sem depender de SMTP. Visível em `/app/notificacoes` (equipe) e `/cliente/notificacoes` (cliente).
+- **E-mails transacionais:** registrados em `notifications` com `channel="email"`, `provider="smtp"`. Com SMTP configurado nascem `pending`; sem SMTP nascem `not_configured` e **nunca são simulados**. Eventos transacionais (`booking_confirmed`, `booking_cancelled`, `booking_rescheduled`, `password_reset`) são enviados mesmo sem consentimento de marketing; `booking_created` e `booking_reminder` exigem `consent_email` do cliente. O alerta de novo agendamento por e-mail vai para o e-mail público da barbearia, se cadastrado.
+- **Processamento:** `POST /api/barber/notifications/process` (owner/manager), botão “Processar fila”, ou CLI `process-notifications`. O status só vira `sent` após `smtplib.SMTP.send_message` real; falhas incrementam `attempts`, guardam `last_error` e aplicam backoff exponencial (`2 ** attempts` minutos) até `max_attempts` (`failed`). Sem SMTP nada é processado (`pending`/`not_configured` conforme o caso).
+- **Lembretes:** `POST /api/barber/notifications/reminders`, botão “Gerar lembretes” ou CLI `send-reminders` enfileiram lembretes para atendimentos ativos das próximas 24h (respeitando `consent_email`).
+- **Status:** `GET /api/barber/notifications/status` (owner/manager) retorna `email_configured`, `mode` (`configured`/`not_configured`), contagens de pendentes/não configurados/enviados/falhos e in-app.
+- **Automação opcional:** o processamento é manual/agendado pela aplicação. Para envio automático, inclua um cron/worker chamando `python -m app.cli process-notifications` (ex.: a cada 5 min) e `send-reminders` (diário) no ambiente escolhido.
+- **Como testar SMTP localmente:** configure as variáveis `SMTP_*` (por exemplo um servidor de testes como MailHog/aiosmtpd em `SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_USE_TLS=false`, `SMTP_FROM=no-reply@seudominio.test`), reinicie o backend, crie um agendamento ou gere lembretes e clique em “Processar fila” (ou rode `process-notifications`). O e-mail deve chegar ao servidor de teste e o status mudar para `sent`. Em testes automatizados o SMTP é mockado (`smtplib.SMTP.send_message`) e o caso sem SMTP é verificado como `not_configured`, sem marcar `sent`.
+- **Redefinição de senha:** com SMTP configurado, `forgot-password` enfileira o e-mail transacional com link `/redefinir-senha?token=...`; sem SMTP, o registro fica `not_configured` e o endpoint responde de forma genérica. O operador pode usar `python -m app.cli reset-password --email ... --password ...`.
 
 ## 7. Monitoramento e operação
 
 - Logs estruturados JSON (`LOG_LEVEL`), incluindo `request_id` propagado em `X-Request-ID` e duração das requisições; colete por agente (Docker/CloudWatch/Loki etc.).
 - `GET /health/ready` verifica o banco (use como readiness probe; `/health` é liveness).
 - Sentry opcional via `SENTRY_DSN` (não inicializado sem DSN).
-- Rate limiting em memória por processo (janela deslizante): buckets `general`, `auth` e público (30/min por IP para criação de agendamento público e lookup). Em múltiplas réplicas, cada instância tem seu próprio contador — para limite global consistente, coloque WAF/rate limit no proxy ou evolua para Redis (ver `docs/ROADMAP.md`).
+- Rate limiting em memória por processo (janela deslizante): buckets `general`, `auth` (login, forgot/reset de senha, cadastro/login de cliente) e `public-booking` (30/min por IP para criação de agendamento público, criação de agendamento pelo cliente autenticado e lookup). Em múltiplas réplicas, cada instância tem seu próprio contador — para limite global consistente, coloque WAF/rate limit no proxy ou evolua para Redis (ver `docs/ROADMAP.md`).
 - Backups e teste de restauração (seção 5) fazem parte da operação obrigatória.
 
 ## 8. O que ainda está pendente de verificação real
 
-- Subir o `docker-compose.yml` em ambiente com Docker e validar PostgreSQL em runtime (extensão `btree_gist`, constraint de exclusão de agenda, migração Alembic e restore).
-- Executar checkout/webhook do Stripe em modo de teste com chaves reais de sandbox.
-- Enviar e-mail real via SMTP e mensagem real via WhatsApp Cloud API.
+- Subir o `docker-compose.yml` em ambiente com Docker e validar PostgreSQL em runtime (extensão `btree_gist`, constraint de exclusão de agenda, migração Alembic `9b3f5c7d1a20` e restore).
+- Enviar e-mail real via SMTP (produção) e validar entrega/entregabilidade (SPF/DKIM/DMARC) com credenciais reais.
 - Receber eventos no Sentry.
 - Estimativa de custos, escolha de domínio/provedor e provisionamento de TLS/CI/CD de deploy — decisões operacionais fora deste ambiente.
 
