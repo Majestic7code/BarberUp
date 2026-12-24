@@ -132,11 +132,13 @@ function ApptChip({
 }
 
 export function BarberAgenda() {
-  const { tenantId } = useTenant()
+  const { tenantId, role } = useTenant()
   const toast = useToast()
+  const canManageFinance = role !== 'barber'
 
   const [shop, setShop] = useState<Barbershop | null>(null)
   const [professionals, setProfessionals] = useState<Professional[]>([])
+  const [ownProfessionalId, setOwnProfessionalId] = useState<number | null>(null)
   const [services, setServices] = useState<Service[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const timezone = shop?.timezone || 'America/Sao_Paulo'
@@ -198,6 +200,24 @@ export function BarberAgenda() {
       cancelled = true
     }
   }, [tenantId])
+
+  useEffect(() => {
+    if (role !== 'barber') {
+      setOwnProfessionalId(null)
+      return
+    }
+    let cancelled = false
+    api<Professional | null>('/barber/me/professional', { tenantId })
+      .then((professional) => {
+        if (!cancelled) setOwnProfessionalId(professional?.id ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setOwnProfessionalId(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [role, tenantId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), 350)
@@ -362,7 +382,7 @@ export function BarberAgenda() {
     setCustomerPhone('')
     setCustomerEmail('')
     setServiceId(services.find((s) => s.is_active)?.id ? String(services.find((s) => s.is_active)!.id) : '')
-    setNewProfessionalId('')
+    setNewProfessionalId(role === 'barber' && ownProfessionalId ? String(ownProfessionalId) : '')
     setNewDate(view === 'list' ? todayKey(timezone) : anchor)
     setNewTime('09:00')
     setNewNotes('')
@@ -372,9 +392,16 @@ export function BarberAgenda() {
   }
 
   const selectedService = services.find((s) => String(s.id) === serviceId)
+  const visibleProfessionals = useMemo(
+    () =>
+      role === 'barber'
+        ? professionals.filter((p) => (ownProfessionalId ? p.id === ownProfessionalId : false))
+        : professionals,
+    [professionals, role, ownProfessionalId],
+  )
   const eligibleProfessionals = selectedService
-    ? professionals.filter((p) => p.is_active && selectedService.professional_ids.includes(p.id))
-    : professionals.filter((p) => p.is_active)
+    ? visibleProfessionals.filter((p) => p.is_active && selectedService.professional_ids.includes(p.id))
+    : visibleProfessionals.filter((p) => p.is_active)
 
   const submitCreate = async (event: FormEvent) => {
     event.preventDefault()
@@ -509,7 +536,7 @@ export function BarberAgenda() {
               aria-label="Filtrar por profissional"
             >
               <option value="">Todos profissionais</option>
-              {professionals.map((p) => (
+              {visibleProfessionals.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
@@ -773,7 +800,7 @@ export function BarberAgenda() {
               </div>
             ) : null}
 
-            {selected.status === 'completed' && selected.paid_cents < selected.price_cents ? (
+            {canManageFinance && selected.status === 'completed' && selected.paid_cents < selected.price_cents ? (
               <form className="card card-pad" style={{ background: '#fbfaf7' }} onSubmit={submitPayment}>
                 <div className="card-title" style={{ marginBottom: 4 }}>
                   <CreditCard size={16} style={{ display: 'inline', marginRight: 6 }} />
@@ -918,7 +945,7 @@ export function BarberAgenda() {
                 value={serviceId}
                 onChange={(e) => {
                   setServiceId(e.target.value)
-                  setNewProfessionalId('')
+                  setNewProfessionalId(role === 'barber' && ownProfessionalId ? String(ownProfessionalId) : '')
                 }}
                 required
               >

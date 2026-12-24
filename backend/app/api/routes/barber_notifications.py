@@ -132,7 +132,7 @@ def mark_notification_read(
 def process_notifications(
     ctx: TenantContext = Depends(require_tenant(*WRITE)), db: Session = Depends(get_db)
 ):
-    return process_pending(db, limit=100)
+    return process_pending(db, limit=100, tenant_id=ctx.tenant.id)
 
 
 @router.post("/reminders")

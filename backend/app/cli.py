@@ -8,7 +8,7 @@ from datetime import time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.config import settings
 from app.core.security import (
@@ -22,9 +22,11 @@ from app.core.timeutils import local_to_utc_naive, utc_naive_to_local, utcnow
 from app.db.models import (
     Customer,
     Expense,
+    PasswordResetToken,
     Payment,
     Professional,
     ProfessionalService,
+    RefreshToken,
     Service,
     Tenant,
     TenantMember,
@@ -165,6 +167,20 @@ def cmd_create_tenant_owner(args) -> int:
     return 0
 
 
+def _revoke_user_sessions(db, user_id: int) -> None:
+    now = utcnow()
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+
+
 def _create_or_update_superadmin(email: str, password: str, name: str | None) -> int:
     email = normalize_email(email) or ""
     try:
@@ -180,6 +196,7 @@ def _create_or_update_superadmin(email: str, password: str, name: str | None) ->
             user.password_hash = hash_password(password)
             if name:
                 user.name = name
+            _revoke_user_sessions(db, user.id)
         else:
             user = User(
                 name=name or "Superadministrador",
@@ -229,9 +246,101 @@ def cmd_reset_password(args) -> int:
             print("Usuário não encontrado.", file=sys.stderr)
             return 1
         user.password_hash = hash_password(args.password)
+        _revoke_user_sessions(db, user.id)
         log_audit(db, "auth.password_reset_by_cli", actor=user, entity_type="user", entity_id=user.id)
         db.commit()
     print(f"Senha redefinida para {args.email}")
+    return 0
+
+
+def cmd_create_barber_access(args) -> int:
+    """Cria/atualiza o login de um barbeiro e vincula ao profissional informado."""
+    _init()
+    email = normalize_email(args.email) or ""
+    password = args.password or os.getenv("BARBAFLOW_BARBER_PASSWORD") or ""
+    try:
+        validate_password_strength(password)
+    except ValueError as exc:
+        print(f"Senha inválida: {exc}", file=sys.stderr)
+        return 2
+    if "@" not in email:
+        print("Informe um --email válido.", file=sys.stderr)
+        return 2
+    slug = (args.tenant_slug or "").strip().lower()
+    with SessionLocal() as db:
+        tenant = db.scalars(
+            select(Tenant).where(Tenant.slug == slug, Tenant.deleted_at.is_(None))
+        ).first()
+        if not tenant:
+            print(f"Barbearia não encontrada para o slug '{slug}'.", file=sys.stderr)
+            return 1
+        professional = db.get(Professional, args.professional_id)
+        if not professional or professional.tenant_id != tenant.id or professional.deleted_at is not None:
+            print("Profissional não encontrado nesta barbearia.", file=sys.stderr)
+            return 1
+        if not professional.is_active:
+            print("Profissional inativo. Ative-o no painel antes de criar o acesso.", file=sys.stderr)
+            return 1
+        if professional.user_id is not None:
+            linked = db.get(User, professional.user_id)
+            if linked and (normalize_email(linked.email) or "") != email:
+                print(
+                    "Este profissional já está vinculado a outro login. Use o mesmo e-mail ou desvincule antes.",
+                    file=sys.stderr,
+                )
+                return 1
+        user = db.scalars(select(User).where(User.email == email)).first()
+        member = None
+        if user:
+            if user.platform_role != "user":
+                print("Este e-mail pertence a um superadministrador da plataforma.", file=sys.stderr)
+                return 1
+            member = db.scalars(
+                select(TenantMember).where(
+                    TenantMember.tenant_id == tenant.id, TenantMember.user_id == user.id
+                )
+            ).first()
+            if member and member.role != "barber":
+                print("Este usuário já possui outro papel nesta barbearia.", file=sys.stderr)
+                return 1
+            if db.scalars(select(Customer.id).where(Customer.user_id == user.id).limit(1)).first():
+                print(
+                    "Este e-mail pertence a uma conta de cliente; use outro e-mail para o barbeiro.",
+                    file=sys.stderr,
+                )
+                return 1
+            user.password_hash = hash_password(password)
+            user.is_active = True
+            _revoke_user_sessions(db, user.id)
+        else:
+            user = User(
+                name=professional.name,
+                email=email,
+                phone=professional.phone,
+                password_hash=hash_password(password),
+                platform_role="user",
+                is_active=True,
+            )
+            db.add(user)
+            db.flush()
+        if member:
+            member.role = "barber"
+            member.is_active = True
+        else:
+            db.add(TenantMember(tenant_id=tenant.id, user_id=user.id, role="barber", is_active=True))
+        professional.user_id = user.id
+        log_audit(
+            db,
+            "barber.access_provisioned",
+            tenant_id=tenant.id,
+            actor=user,
+            entity_type="professional",
+            entity_id=professional.id,
+            meta={"email": email},
+        )
+        db.commit()
+    print(f"Acesso de barbeiro provisionado para {email} (barbearia '{slug}', profissional #{args.professional_id}).")
+    print("Senha definida pelo operador e não exibida.")
     return 0
 
 
@@ -412,6 +521,8 @@ def cmd_seed_demo(args) -> int:
                 )
             seed_professional_schedule(db, tenant.id, pro.id)
             professionals.append(pro)
+        # O login demo de barbeiro gerencia o expediente do primeiro profissional demo.
+        professionals[0].user_id = barber.id
         db.flush()
         customer_defs = [
             ("Lucas Ferreira", "11991110001", "lucas@example.com"),
@@ -568,6 +679,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p.add_argument("--password", required=True)
     p.set_defaults(func=cmd_reset_password)
+
+    p = sub.add_parser(
+        "create-barber-access",
+        help="Cria/atualiza o login de um barbeiro e vincula ao profissional informado",
+    )
+    p.add_argument("--tenant-slug", required=True, help="Slug da barbearia")
+    p.add_argument("--professional-id", required=True, type=int, help="ID do profissional na barbearia")
+    p.add_argument("--email", required=True, help="E-mail de acesso do barbeiro")
+    p.add_argument(
+        "--password",
+        help="Senha segura do barbeiro (ou use a variável de ambiente BARBAFLOW_BARBER_PASSWORD)",
+    )
+    p.set_defaults(func=cmd_create_barber_access)
 
     p = sub.add_parser(
         "import-legacy", help="Importa usuários do antigo banco BarberUp (preserva hashes bcrypt)"

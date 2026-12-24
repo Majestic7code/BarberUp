@@ -55,23 +55,27 @@
 
 ## 4. O que foi reconstruído do zero
 
-- Backend completo: modelo de dados com **24 tabelas**, migrações Alembic versionadas (`66bd6eb26592` inicial + `9b3f5c7d1a20` contas de cliente/notificações in-app), autenticação com refresh rotativo, RBAC, isolamento multi-tenant, agenda, disponibilidade, booking público concorrente, CRM/LGPD, financeiro manual, relatórios CSV, notificações in-app + SMTP com fila/retry, contas de cliente self-service, auditoria, CLI administrativa com `create-tenant-owner`.
+- Backend completo: modelo de dados com **24 tabelas da aplicação** (+ `alembic_version`), migrações Alembic versionadas (`66bd6eb26592` inicial + `9b3f5c7d1a20` contas de cliente/notificações in-app), autenticação com refresh rotativo e revogável, RBAC por papel (barbeiro limitado aos próprios atendimentos/clientes), isolamento multi-tenant, agenda, disponibilidade, booking público concorrente, CRM/LGPD, financeiro manual, relatórios CSV, notificações in-app + SMTP com fila/retry por tenant, contas de cliente self-service, auditoria, CLI administrativa (`create-tenant-owner`, `create-barber-access`, etc.).
 - Remoção deliberada de escopo: checkout/Stripe/assinaturas SaaS e WhatsApp Cloud API foram retirados de rotas, dependências, configuração, UI e testes. Tabelas/colunas legadas (`plans`, `subscriptions`, `subscription_payments`, `webhook_events`, `tenants.whatsapp`, `customers.consent_whatsapp`) permanecem apenas para preservar dados, sem leitura/escrita pela aplicação.
 - Frontend completo em React 18 + TypeScript + Vite 6 (design system preto/dourado, responsivo mobile-first): landing com dois caminhos (cliente/barbeiro), login da equipe, login/cadastro/recuperação do cliente, área do cliente `/cliente` (agendamentos, agendar, notificações), privacidade, página pública `/b/:slug` com wizard de 7 etapas, gerenciamento `/meus-agendamentos`, painel da barbearia `/app/*` e painel da plataforma `/plataforma/*` sem planos/assinaturas.
-- Testes: **59 testes de backend** (pytest) + **11 fluxos E2E** (Playwright/Chrome).
-- Deploy e documentação: Dockerfiles, `docker-compose.yml`, `nginx.conf`, `.env.example`, `DEPLOYMENT.md`, `README.md` e documentos em `docs/`.
+- Testes: **67 testes de backend** (pytest) + **12 fluxos E2E** (Playwright/Chrome, incluindo isolamento entre duas barbearias).
+- Operação local: scripts `start-barbaflow.ps1`/`stop-barbaflow.ps1`, `backend/.env` persistente (fora do Git), `backend/data/barbaflow.db` preservado e backup SQLite validado (`backup-20261224-180259.db`).
+- Deploy e documentação: Dockerfiles, `docker-compose.yml`, `nginx.conf`, `.env.example`, `DEPLOYMENT.md`, `README.MD` e documentos em `docs/`.
 
 ## 5. Verificações executadas neste ambiente
 
 | Verificação | Resultado |
 | --- | --- |
 | `backend/.venv/Scripts/ruff.exe check app tests` | `All checks passed!` |
-| `backend/.venv/Scripts/python.exe -m pytest` | **59 passed** |
+| `backend/.venv/Scripts/python.exe -m pytest -o addopts="" -q` | **67 passed** |
+| `backend/.venv/Scripts/python.exe -m pip_audit` | **No known vulnerabilities found** (após `pytest` 9.2.0) |
 | `backend`: `alembic upgrade head` / `current` (SQLite, banco de verificação) e roundtrip `upgrade → downgrade → upgrade` de `9b3f5c7d1a20` | Migração aplicada e reversível em SQLite |
 | `frontend`: `npm.cmd run lint` | 0 erros |
 | `frontend`: `npm.cmd exec tsc -- --noEmit` | 0 erros |
 | `frontend`: `npm.cmd run build` | Build concluído |
-| `frontend`: `npm.cmd run test:e2e` | **11 passed** (Chrome) |
+| `frontend`: `npm.cmd audit` | **0 vulnerabilities** (após `react-router-dom` 7.18.8+) |
+| `frontend`: `npm.cmd run test:e2e` | **12 passed** (Chrome, inclui isolamento entre barbearias) |
+| `start-barbaflow.ps1` / `stop-barbaflow.ps1` + `backend/.env` | Início, parada e reinício OK; dono/tenant originais preservados; `integrity_check=ok` |
 | PostgreSQL/Docker/SMTP real/Sentry | **Não executados** neste ambiente (sem serviços/credenciais) |
 
 ## 6. Conclusão

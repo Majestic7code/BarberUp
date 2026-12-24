@@ -26,6 +26,20 @@ from app.schemas.barber import (
 from app.services.booking import get_booking_rules
 
 
+def barber_professional_ids(db: Session, ctx: TenantContext) -> list[int]:
+    """IDs de profissionais ativos vinculados ao usuário logado (para restringir o papel barber)."""
+    return list(
+        db.scalars(
+            select(Professional.id).where(
+                Professional.tenant_id == ctx.tenant.id,
+                Professional.user_id == ctx.user.id,
+                Professional.deleted_at.is_(None),
+                Professional.is_active.is_(True),
+            )
+        ).all()
+    )
+
+
 def owned_service(db: Session, ctx: TenantContext, service_id: int) -> Service:
     row = db.scalars(
         select(Service).where(

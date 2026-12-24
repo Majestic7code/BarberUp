@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.core.security import normalize_phone
-from app.schemas.common import ORMModel, UTCDateTimeIn, UTCDateTimeOut
+from app.schemas.common import ORMModel, UTCDateTimeIn, UTCDateTimeOut, forbid_null_fields
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -37,6 +37,13 @@ class ServiceUpdateIn(BaseModel):
     is_active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=100000)
     professional_ids: list[int] | None = None
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(
+            self, ("name", "price_cents", "duration_minutes", "is_active", "sort_order")
+        )
+        return self
 
 
 class ServiceOut(ORMModel):
@@ -71,6 +78,11 @@ class ProfessionalUpdateIn(BaseModel):
     is_active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=100000)
     service_ids: list[int] | None = None
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("name", "is_active", "sort_order"))
+        return self
 
 
 class ProfessionalOut(ORMModel):
@@ -253,7 +265,14 @@ class CustomerUpdateIn(BaseModel):
     @field_validator("phone")
     @classmethod
     def validate_phone(cls, value: str | None) -> str | None:
-        return _phone(value) if value else value
+        if value is None:
+            return None
+        return _phone(value)
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("name", "phone", "consent_marketing", "consent_email"))
+        return self
 
 
 class CustomerOut(ORMModel):
@@ -415,6 +434,11 @@ class PaymentUpdateIn(BaseModel):
     paid_at: UTCDateTimeIn | None = None
     notes: str | None = Field(default=None, max_length=255)
 
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("status", "method", "amount_cents"))
+        return self
+
 
 class PaymentOut(ORMModel):
     id: int
@@ -444,6 +468,11 @@ class ExpenseUpdateIn(BaseModel):
     amount_cents: int | None = Field(default=None, gt=0, le=100_000_000)
     incurred_on: date | None = None
     notes: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("description", "category", "amount_cents", "incurred_on"))
+        return self
 
 
 class ExpenseOut(ORMModel):
@@ -552,3 +581,8 @@ class BarbershopUpdateIn(BaseModel):
     postal_code: str | None = Field(default=None, max_length=20)
     timezone: str | None = Field(default=None, max_length=64)
     booking_rules: BookingRules | None = None
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("name", "slug", "timezone"))
+        return self

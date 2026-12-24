@@ -25,6 +25,7 @@ from app.schemas.barber import (
 )
 from app.services.audit import log_audit
 from app.services.barber_helpers import (
+    barber_professional_ids,
     find_or_create_booking_customer,
     owned_appointment,
     owned_customer,
@@ -42,6 +43,28 @@ from app.services.notifications import notify_event
 router = APIRouter(prefix="/barber/appointments", tags=["Agendamentos"])
 
 
+def _barber_scope_ids(db: Session, ctx: TenantContext) -> list[int] | None:
+    """Para o papel barber, devolve apenas os profissionais vinculados ao usuário logado."""
+    if ctx.role != "barber":
+        return None
+    return barber_professional_ids(db, ctx)
+
+
+def _ensure_appointment_access(db: Session, ctx: TenantContext, appointment: Appointment) -> None:
+    scope = _barber_scope_ids(db, ctx)
+    if scope is not None and appointment.professional_id not in scope:
+        # 404 evita revelar a existência de atendimentos de outros profissionais.
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado")
+
+
+def _ensure_professional_allowed(db: Session, ctx: TenantContext, professional_id: int) -> None:
+    scope = _barber_scope_ids(db, ctx)
+    if scope is not None and professional_id not in scope:
+        raise HTTPException(
+            status_code=403, detail="Você só pode gerenciar atendimentos do seu próprio expediente"
+        )
+
+
 @router.get("", response_model=AppointmentListOut)
 def list_appointments(
     date_from: date | None = None,
@@ -57,6 +80,9 @@ def list_appointments(
     db: Session = Depends(get_db),
 ):
     stmt = select(Appointment).where(Appointment.tenant_id == ctx.tenant.id)
+    scope = _barber_scope_ids(db, ctx)
+    if scope is not None:
+        stmt = stmt.where(Appointment.professional_id.in_(scope))
     if date_from:
         stmt = stmt.where(
             Appointment.start_at >= period_bounds_utc(date_from, date_from, ctx.tenant.timezone)[0]
@@ -100,6 +126,7 @@ def get_appointment(
     appointment_id: int, ctx: TenantContext = Depends(require_tenant()), db: Session = Depends(get_db)
 ):
     appointment = owned_appointment(db, ctx, appointment_id)
+    _ensure_appointment_access(db, ctx, appointment)
     return serialize_appointments(db, [appointment])[0]
 
 
@@ -108,6 +135,7 @@ def appointment_history(
     appointment_id: int, ctx: TenantContext = Depends(require_tenant()), db: Session = Depends(get_db)
 ):
     appointment = owned_appointment(db, ctx, appointment_id)
+    _ensure_appointment_access(db, ctx, appointment)
     rows = list(
         db.scalars(
             select(AppointmentStatusHistory)
@@ -144,6 +172,7 @@ def create_manual_appointment(
     ctx: TenantContext = Depends(require_tenant()),
     db: Session = Depends(get_db),
 ):
+    _ensure_professional_allowed(db, ctx, data.professional_id)
     professional, service = get_professional_for_service(
         db, ctx.tenant.id, data.professional_id, data.service_id
     )
@@ -151,6 +180,19 @@ def create_manual_appointment(
         customer = owned_customer(db, ctx, data.customer_id)
         if customer.anonymized_at is not None:
             raise HTTPException(status_code=422, detail="Cliente anonimizado não pode ser agendado")
+        if ctx.role == "barber":
+            own_ids = _barber_scope_ids(db, ctx) or []
+            visible = db.scalars(
+                select(Appointment.id)
+                .where(
+                    Appointment.tenant_id == ctx.tenant.id,
+                    Appointment.customer_id == customer.id,
+                    Appointment.professional_id.in_(own_ids),
+                )
+                .limit(1)
+            ).first()
+            if not visible:
+                raise HTTPException(status_code=404, detail="Cliente não encontrado")
     else:
         customer = find_or_create_booking_customer(
             db,
@@ -213,6 +255,7 @@ def update_appointment(
     db: Session = Depends(get_db),
 ):
     appointment = owned_appointment(db, ctx, appointment_id)
+    _ensure_appointment_access(db, ctx, appointment)
     if appointment.status in ("completed", "cancelled", "no_show"):
         raise HTTPException(
             status_code=409,
@@ -228,6 +271,7 @@ def update_appointment(
         or new_start != appointment.start_at
     )
     if time_or_resource_changed:
+        _ensure_professional_allowed(db, ctx, new_professional_id)
         professional, service = get_professional_for_service(
             db, ctx.tenant.id, new_professional_id, new_service_id
         )
@@ -294,6 +338,7 @@ def update_appointment_status(
     db: Session = Depends(get_db),
 ):
     appointment = owned_appointment(db, ctx, appointment_id)
+    _ensure_appointment_access(db, ctx, appointment)
     current = appointment.status
     if data.status == current:
         return serialize_appointments(db, [appointment])[0]

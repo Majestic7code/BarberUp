@@ -1,17 +1,19 @@
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_superadmin
 from app.core.security import hash_password, normalize_email, slugify
+from app.core.timeutils import utcnow
 from app.db.models import (
     Appointment,
     AuditLog,
     Customer,
     PlatformSetting,
     Professional,
+    RefreshToken,
     Tenant,
     TenantMember,
     User,
@@ -284,6 +286,13 @@ def set_user_status(
             status_code=400, detail="Não é permitido desativar outro superadministrador por este painel"
         )
     user.is_active = data.is_active
+    if not data.is_active:
+        # Revoga sessões de refresh imediatamente ao desativar a conta.
+        db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=utcnow())
+        )
     log_audit(
         db,
         "user.status_changed",

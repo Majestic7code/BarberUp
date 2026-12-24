@@ -9,7 +9,7 @@
 | Branch de trabalho | `feat/gestao-sem-checkout-acesso-notificacoes` (`main` permanece estável em `6a3c846`) |
 | Histórico | `4193f19` → `5f91ef6` → `9f0d04f` → `6a3c846` (BarbaFlow completo) → `dfd7b95` (backend: contas de cliente, central in-app, SMTP, remoção de checkout/WhatsApp) → commits desta entrega (frontend, E2E, docs, CLI demo) |
 | Backup pré-migração | `D:\CODE_PROJECTS\barbaFlow\backups\BarberUp-pre-barbaflow-20261223-203816.zip` |
-| Estado | Alterações commitadas na branch de trabalho; **nada enviado ao remoto** (push não autorizado automaticamente) |
+| Estado | Revisão final aplicada na branch de trabalho (commit local, **nada enviado ao remoto** — push não autorizado automaticamente) |
 
 Nenhum force-push foi feito, nenhum commit foi reescrito e nada foi enviado ao remoto. O histórico original foi preservado.
 
@@ -32,8 +32,8 @@ Branch `feat/gestao-sem-checkout-acesso-notificacoes`, commits organizados por a
 3. `feat(frontend): landing com dois caminhos, area do cliente, central in-app e remocao de planos/checkout` — `frontend/src/**`, remoção de `Plans.tsx`/`Subscriptions.tsx`.
 4. `test(e2e): fluxos de cliente, barbeiro, notificacoes e plataforma sem checkout` — `frontend/e2e/**`.
 5. `docs: documentar gestao sem checkout, contas de cliente, SMTP e provisionamento inicial` — `README.MD`, `DEPLOYMENT.md`, `.env.example`, `backend/.env.development.example`, `docker-compose.yml`, `docs/**`.
-
-Exemplo de comandos (a partir da raiz):
+6. Revisão final (commit local nesta branch): scripts `start-barbaflow.ps1`/`stop-barbaflow.ps1`, endurecimento de sessão/configuração de produção/RBAC do barbeiro/validações, testes `backend/tests/test_final_audit.py`, E2E ampliado (12 fluxos, isolamento entre barbearias), dependências (`react-router-dom` 7.18.8+, `pytest` 9.x), documentação de operação/backup/troubleshooting e `docs/**`. `backend/.env`, bancos `*.db` e backups continuam fora do Git (ignorados).
+7. Exemplo de comandos (a partir da raiz):
 
 ```powershell
 git switch feat/gestao-sem-checkout-acesso-notificacoes
@@ -72,7 +72,7 @@ git diff --stat
 git diff --cached --name-only   # após git add
 ```
 
-Critérios: ruff sem erros, **59 testes backend passando**, ESLint sem erros, `tsc --noEmit` sem erros, Vite build concluindo, **11 testes E2E passando**, nenhum segredo/arquivo gerado no stage. E2E requer portas 8000 e 5173 livres, `backend/.venv` instalada e Google Chrome instalado.
+Critérios: ruff sem erros, **67 testes backend passando**, `pip-audit` sem vulnerabilidades conhecidas, ESLint sem erros, `tsc --noEmit` sem erros, Vite build concluindo, `npm audit` 0 vulnerabilidades, **12 testes E2E passando**, nenhum segredo/arquivo gerado no stage. E2E requer portas 8000 e 5173 livres (`.\stop-barbaflow.ps1` antes), `backend/.venv` instalada e Google Chrome instalado. Confirme com `git check-ignore -v backend/.env` que o `.env` local não entra no stage.
 
 ## 5. Branches e Pull Request
 

@@ -1,9 +1,9 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.core.security import validate_password_strength
-from app.schemas.common import UTCDateTimeOut
+from app.schemas.common import UTCDateTimeOut, forbid_null_fields
 
 
 class TenantCreateIn(BaseModel):
@@ -42,6 +42,11 @@ class TenantUpdateIn(BaseModel):
     postal_code: str | None = Field(default=None, max_length=20)
     timezone: str | None = Field(default=None, max_length=64)
     status: Literal["active", "suspended", "cancelled"] | None = None
+
+    @model_validator(mode="after")
+    def reject_non_nullable_nulls(self):
+        forbid_null_fields(self, ("name", "slug", "timezone", "status"))
+        return self
 
 
 class TenantOut(BaseModel):

@@ -2,7 +2,7 @@
 
 Este documento cobre o deploy de produção, migrações, backup/restauração, provisionamento inicial, ativação das integrações externas e o que **ainda não foi executado** neste ambiente.
 
-> **Honestidade operacional:** todo o código de deploy está no repositório (Dockerfiles, `docker-compose.yml`, Nginx, Alembic, health checks), porém **Docker, PostgreSQL, SMTP real e Sentry não foram executados com credenciais/serviços reais** neste ambiente. O que foi realmente validado localmente: SQLite, backend pytest (**59 testes**), ruff, ESLint, `tsc --noEmit`, `vite build`, Alembic (roundtrip upgrade/downgrade em SQLite temporário) e Playwright E2E (**11 fluxos**, Chrome). Nada é simulado: sem credenciais as integrações registram explicitamente `not_configured`; não existe checkout/pagamento online nem WhatsApp no produto.
+> **Honestidade operacional:** todo o código de deploy está no repositório (Dockerfiles, `docker-compose.yml`, Nginx, Alembic, health checks), porém **Docker, PostgreSQL, SMTP real e Sentry não foram executados com credenciais/serviços reais** neste ambiente. O que foi realmente validado localmente: SQLite, backend pytest (**67 testes**), ruff, ESLint, `tsc --noEmit`, `vite build`, Alembic (roundtrip upgrade/downgrade em SQLite temporário), `pip-audit` sem vulnerabilidades, `npm audit` com 0 vulnerabilidades e Playwright E2E (**12 fluxos**, Chrome, incluindo isolamento entre duas barbearias). Os scripts `start-barbaflow.ps1`/`stop-barbaflow.ps1` e o `backend/.env` persistente também foram testados com parada/reinício sem perda do dono/tenant existentes. Nada é simulado: sem credenciais as integrações registram explicitamente `not_configured`; não existe checkout/pagamento online nem WhatsApp no produto.
 >
 > **Escopo atual do produto:** gestão de barbearias com agendamento online, conta própria de cliente, central de notificações in-app, e-mails transacionais via SMTP e controle financeiro **interno e manual**. Não há cobrança online, assinaturas SaaS, gateway de pagamento nem integração com WhatsApp.
 
@@ -13,11 +13,12 @@ Este documento cobre o deploy de produção, migrações, backup/restauração, 
 | `ENVIRONMENT` | `production` (ativa validações rígidas e desliga `/docs`, `/redoc`, `/openapi.json`) |
 | `DATABASE_URL` | `postgresql+psycopg://usuario:senha@host:5432/banco` — SQLite é **rejeitado** em produção |
 | `AUTO_CREATE_SCHEMA` | `false`; o schema é aplicado por `alembic upgrade head` |
-| `JWT_SECRET` | string aleatória com ≥ 32 caracteres, sem conter `dev`/`change` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
-| `COOKIE_SECURE` | `true` (HTTPS obrigatório; cookies de refresh `httpOnly`, `SameSite=lax`, path `/api/auth`) |
-| `CORS_ORIGINS` | allowlist separada por vírgulas, sem `*` (ex.: `https://app.seudominio.com.br`) |
-| `FRONTEND_URL` / `PUBLIC_BASE_URL` | URL pública do frontend (links de e-mail, redefinição de senha e gerenciamento de agendamento) |
-| `TRUST_PROXY_HEADERS` | `true` apenas atrás de proxy reverso confiável (IP real/rate limit) |
+| `JWT_SECRET` | string aleatória com ≥ 32 caracteres, sem conter `dev`/`change`/`troque` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
+| `COOKIE_SECURE` | `true` obrigatório em produção (validação rejeita `false`); cookies de refresh `httpOnly`, `SameSite=lax`, path `/api/auth`, HSTS com TLS |
+| `COOKIE_SAMESITE` | `lax` (recomendado, mesma origem), `strict` ou `none` (se `none` em domínios distintos, HTTPS é obrigatório); usado como validação de configuração |
+| `CORS_ORIGINS` | allowlist separada por vírgulas, **somente `https://`**, sem `*` (ex.: `https://app.seudominio.com.br`); a validação de produção rejeita origens HTTP |
+| `FRONTEND_URL` / `PUBLIC_BASE_URL` | URL pública do frontend **em `https://`** (links de e-mail, redefinição de senha e gerenciamento de agendamento); produção rejeita `http://` |
+| `TRUST_PROXY_HEADERS` | `true` apenas atrás de proxy reverso confiável que substitua `X-Forwarded-For` (IP real/rate limit); nunca use `true` expondo o backend diretamente |
 | PostgreSQL | 15+ (testado em código para 16; extensão `btree_gist` disponível no pacote `postgresql-contrib`/imagem oficial) |
 
 Todas as variáveis estão em [`.env.example`](.env.example). **Nunca comite `.env`**; injete segredos via secret manager/CI. Não existem variáveis de Stripe, checkout ou WhatsApp.
@@ -35,11 +36,13 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+> **TLS obrigatório em produção:** o compose define `ENVIRONMENT=production`, `COOKIE_SECURE=true` e URLs `https://localhost:8080` como padrão. A porta publicada do Nginx é HTTP (`HTTP_PORT`), então coloque um proxy reverso TLS na frente (ou balanceador/Ingress) e acesse pelo domínio HTTPS configurado em `FRONTEND_URL`/`PUBLIC_BASE_URL`/`CORS_ORIGINS`. Sem HTTPS o navegador não envia o cookie `Secure` e o refresh de sessão falha; para desenvolvimento local use SQLite/`npm run dev` com `COOKIE_SECURE=false` e `ENVIRONMENT=development`, não o compose de produção.
+
 O que acontece:
 
 1. `db`: PostgreSQL 16 com volume persistente `barbaflow_pgdata` e healthcheck `pg_isready`.
 2. `backend`: imagem Python 3.12; ao subir executa `alembic upgrade head` e inicia `uvicorn app.main:app` em `0.0.0.0:8000`; `depends_on` aguarda o banco saudável; `ENVIRONMENT=production` e `DATABASE_URL` PostgreSQL são definidos no compose.
-3. `frontend`: build Vite em estágio Node 22 e Nginx 1.27 servindo o SPA, com proxy de `/api/`, `/health` e `/health/ready` para `backend:8000` (mesma origem, sem CORS entre frontend e API), SPA fallback e headers básicos.
+3. `frontend`: build Vite em estágio Node 22 e Nginx 1.27 servindo o SPA, com proxy de `/api/`, `/health` e `/health/ready` para `backend:8000` (mesma origem, sem CORS entre frontend e API), SPA fallback e headers básicos. O `nginx.conf` **substitui** `X-Forwarded-For` por `$remote_addr` (em vez de anexar o cabeçalho do cliente), evitando spoof de IP no rate limit/lockout quando o backend confia no proxy.
 
 Healthchecks:
 
@@ -70,12 +73,25 @@ docker compose exec -e BARBAFLOW_OWNER_PASSWORD='SenhaForte#Unica123' backend \
 
 (Ou passe `--owner-password` diretamente; a senha não é reimpressa na saída. A saída mostra a URL pública `/b/<slug>` e orienta o login da equipe em `/login`.)
 
-Checklist pós-subida:
+Login de barbeiro (opcional; o dono cria primeiro o profissional no painel `/app/profissionais` e depois vincula o acesso via CLI — não há tela de convite nesta versão):
 
 ```bash
-curl -fsS http://localhost:8080/health/ready
+# profissional precisa estar ativo; --professional-id é o ID exibido/consultado no painel/banco
+docker compose exec -e BARBAFLOW_BARBER_PASSWORD='SenhaForte#Barbeiro123' backend \
+  python -m app.cli create-barber-access \
+  --tenant-slug barbearia-central \
+  --professional-id 1 \
+  --email "barbeiro@barbeariacentral.com"
+```
+
+O comando cria/atualiza o usuário, o vínculo `barber`, vincula `professionals.user_id` e revoga sessões antigas. Para redefinir a senha do barbeiro, repita o comando com o mesmo e-mail. Desativar o profissional no painel também desativa o vínculo do login; reativá-lo reativa o vínculo. O barbeiro só gerencia os próprios atendimentos/clientes e não acessa financeiro, configurações, auditoria ou fila de e-mails.
+
+Checklist pós-subida (via HTTPS público ou dentro da rede do compose):
+
+```bash
+curl -fsS https://app.seudominio.com.br/health/ready
 docker compose logs -f backend
-docker compose exec db psql -U barbaflow -d barbaflow -c "\dt"   # deve listar as 24 tabelas
+docker compose exec db psql -U barbaflow -d barbaflow -c "\dt"   # 24 tabelas da aplicação + alembic_version = 25
 ```
 
 > **Atenção:** em `docker-compose.yml` o backend executa `alembic upgrade head` na inicialização. Para múltiplas réplicas, remova esse passo do entrypoint e rode `alembic upgrade head` como job único antes do rollout.
@@ -115,7 +131,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Substitui o cabeçalho do cliente (não use $proxy_add_x_forwarded_for sem confiar em CDN na frente).
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_read_timeout 60s;
     }
@@ -133,7 +150,7 @@ server {
 }
 ```
 
-Não configure HSTS no Nginx se o TLS for terminado em outro ponto; o backend já envia HSTS quando `ENVIRONMENT=production` e detecta HTTPS/`X-Forwarded-Proto: https`.
+Não configure HSTS no Nginx se o TLS for terminado em outro ponto; o backend já envia HSTS quando `ENVIRONMENT=production` e detecta HTTPS/`X-Forwarded-Proto: https` (o proxy precisa enviar `X-Forwarded-Proto: https`, e o backend precisa de `TRUST_PROXY_HEADERS=true` para usar `X-Forwarded-For` no rate limit/lockout). Se houver CDN/WAF na frente do Nginx, configure o Nginx para confiar apenas nos IPs do CDN (real_ip) e repassar o cliente real em `X-Forwarded-For`; nunca exponha `backend:8000` diretamente com `--forwarded-allow-ips='*'`.
 
 ## 4. Migrações e evolução de schema
 
@@ -145,6 +162,8 @@ Não configure HSTS no Nginx se o TLS for terminado em outro ponto; o backend j�
 - Verificar: `alembic current` e `alembic heads`.
 - Nova alteração de modelo: `alembic revision --autogenerate -m "descrição"`, **revise o arquivo gerado** e teste em banco de staging antes da produção.
 - `ensure_integrity_guards()` (chamado no startup/`init_db`) garante no PostgreSQL a extensão `btree_gist` e a constraint `excl_appointments_professional_overlap` (EXCLUDE `tsrange` + `professional_id` para status ativos). Em SQLite (apenas dev/teste) cria triggers equivalentes. Portanto o usuário do banco precisa permissão para `CREATE EXTENSION` (ou peça ao DBA para criar `btree_gist` previamente).
+- **Mudança de configuração validada:** produção rejeita SQLite, `JWT_SECRET` fraco/placeholder (`dev`/`change`/`troque`), CORS sem origens https ou com `*`, `COOKIE_SECURE=false`, `FRONTEND_URL`/`PUBLIC_BASE_URL` sem https. `COOKIE_SAMESITE` só aceita `lax`/`strict`/`none`.
+- **Segurança de sessão:** rotação de refresh token é atômica (update condicional, evita dupla utilização concorrente); reset de senha e troca de senha revogam todos os refresh tokens e tokens de reset pendentes; desativar usuário na plataforma revoga refresh tokens; `reset-password`, `create-superadmin` (atualização) e `create-barber-access` na CLI também revogam sessões antigas; respostas 422 não ecoam `input`/senhas.
 - Rollback de schema: `alembic downgrade -1` somente com janela de manutenção e backup verificado. A migração `9b3f5c7d1a20` foi validada em roundtrip `upgrade → downgrade → upgrade` em SQLite temporário; em PostgreSQL deve ser validada em staging antes do deploy.
 
 ### Dados legados preservados
@@ -152,6 +171,13 @@ Não configure HSTS no Nginx se o TLS for terminado em outro ponto; o backend j�
 As tabelas `plans`, `subscriptions`, `subscription_payments` e `webhook_events`, e as colunas `tenants.whatsapp` e `customers.consent_whatsapp`, **permanecem no banco apenas para preservar dados históricos**. O código atual não as lê, escreve, expõe nem chama Stripe/WhatsApp. Não há migração destrutiva nesta entrega; uma remoção futura exigirá backup, plano de rollback e migração própria.
 
 ## 5. Backup e restauração (PostgreSQL)
+
+### Desenvolvimento local (SQLite)
+
+- Banco: `backend/data/barbaflow.db` (+ `-wal`/`-shm`). Pare os servidores (`stop-barbaflow.ps1`) antes de copiar o arquivo; para backup online use a API `sqlite3.Connection.backup`.
+- Backup local já gerado nesta revisão: `backend/data/backup-20261224-180259.db` (`integrity_check=ok`, 25 tabelas, dono/tenant originais preservados). O backup anterior `backup-20261224-173711.db` também foi mantido.
+- Restauração local: pare os servidores, copie o arquivo escolhido sobre `backend/data/barbaflow.db` (guardando o atual) e inicie com `start-barbaflow.ps1`. Nunca apague `backend/barberup.db` (legado, usado só por `import-legacy`).
+- Passo a passo para leigos em [`README.MD`](README.MD#backup-e-restauração).
 
 ### Docker Compose
 
@@ -211,6 +237,7 @@ Não há Stripe, checkout, cobrança online nem WhatsApp Cloud API.
 
 ## 7. Monitoramento e operação
 
+- **Simulador local (desenvolvimento):** `powershell -ExecutionPolicy Bypass -File .\start-barbaflow.ps1` sobe backend e frontend em janelas separadas usando `backend/.env` persistente; `stop-barbaflow.ps1` encerra os dois. Nada é provisionado automaticamente e o banco não é recriado.
 - Logs estruturados JSON (`LOG_LEVEL`), incluindo `request_id` propagado em `X-Request-ID` e duração das requisições; colete por agente (Docker/CloudWatch/Loki etc.).
 - `GET /health/ready` verifica o banco (use como readiness probe; `/health` é liveness).
 - Sentry opcional via `SENTRY_DSN` (não inicializado sem DSN).
@@ -219,9 +246,12 @@ Não há Stripe, checkout, cobrança online nem WhatsApp Cloud API.
 
 ## 8. O que ainda está pendente de verificação real
 
-- Subir o `docker-compose.yml` em ambiente com Docker e validar PostgreSQL em runtime (extensão `btree_gist`, constraint de exclusão de agenda, migração Alembic `9b3f5c7d1a20` e restore).
-- Enviar e-mail real via SMTP (produção) e validar entrega/entregabilidade (SPF/DKIM/DMARC) com credenciais reais.
+- Subir o `docker-compose.yml` em ambiente com Docker e validar PostgreSQL em runtime (extensão `btree_gist`, constraint de exclusão de agenda, migração Alembic `9b3f5c7d1a20` e restore). Neste ambiente Docker/PostgreSQL/psql não estavam disponíveis — apenas SQLite foi validado.
+- Enviar e-mail real via SMTP (produção) e validar entrega/entregabilidade (SPF/DKIM/DMARC) com credenciais reais; o SMTP foi coberto apenas por mock.
 - Receber eventos no Sentry.
+- Provisionar barbeiro/gerente por tela no painel do dono: hoje o login de barbeiro é criado por `create-barber-access` (CLI); ativar/desativar o profissional pelo site já sincroniza o vínculo.
+- Verificação de posse de telefone/e-mail para vínculo automático de cliente (sem SMS/confirmação de e-mail nesta versão); o vínculo por telefone recusa quando há e-mail divergente, mas cadastros antigos sem e-mail ainda dependem do telefone.
+- Rate limit distribuído para múltiplas réplicas (hoje em memória por processo) e MFA para superadmin.
 - Estimativa de custos, escolha de domínio/provedor e provisionamento de TLS/CI/CD de deploy — decisões operacionais fora deste ambiente.
 
-Nenhuma dessas integrações é apresentada como "ativa" enquanto as credenciais e a validação real não existirem.
+Nenhuma dessas integrações é apresentada como "ativa" enquanto as credenciais e a validação real não existirem. As mesmas limitações estão registradas em `README.MD` e `docs/SECURITY_AUDIT.md`.

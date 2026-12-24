@@ -2,7 +2,7 @@ from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, client_ip, require_tenant
@@ -41,6 +41,7 @@ from app.schemas.barber import (
 from app.schemas.common import MessageOut
 from app.services.audit import log_audit
 from app.services.barber_helpers import (
+    barber_professional_ids,
     owned_block,
     owned_professional,
     serialize_appointments,
@@ -73,14 +74,35 @@ def dashboard(
     now = utcnow()
     local_today = utc_naive_to_local(now, tenant.timezone).date()
     today_start, today_end = period_bounds_utc(local_today, local_today, tenant.timezone)
+    own_ids = barber_professional_ids(db, ctx) if ctx.role == "barber" else None
+
+    def _scope(stmt):
+        if own_ids is not None:
+            return stmt.where(Appointment.professional_id.in_(own_ids))
+        return stmt
+
+    def _paid_total(range_start, range_end) -> int:
+        stmt = select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
+            Payment.tenant_id == tenant.id,
+            Payment.status == "paid",
+            Payment.paid_at >= range_start,
+            Payment.paid_at < range_end,
+        )
+        if own_ids is not None:
+            stmt = stmt.join(Appointment, Appointment.id == Payment.appointment_id).where(
+                Appointment.tenant_id == tenant.id,
+                Appointment.professional_id.in_(own_ids),
+            )
+        return int(db.scalar(stmt) or 0)
 
     today_rows = list(
         db.scalars(
-            select(Appointment)
-            .where(
-                Appointment.tenant_id == tenant.id,
-                Appointment.start_at >= today_start,
-                Appointment.start_at < today_end,
+            _scope(
+                select(Appointment).where(
+                    Appointment.tenant_id == tenant.id,
+                    Appointment.start_at >= today_start,
+                    Appointment.start_at < today_end,
+                )
             )
             .order_by(Appointment.start_at)
         ).all()
@@ -92,17 +114,7 @@ def dashboard(
     for row in today_rows:
         counts[row.status] = counts.get(row.status, 0) + 1
     today_expected = sum(r.price_cents for r in today_rows if r.status not in NO_SHOW_OR_CANCEL)
-    today_received = (
-        db.scalar(
-            select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
-                Payment.tenant_id == tenant.id,
-                Payment.status == "paid",
-                Payment.paid_at >= today_start,
-                Payment.paid_at < today_end,
-            )
-        )
-        or 0
-    )
+    today_received = _paid_total(today_start, today_end)
     today_summary = TodaySummary(
         date=local_today.isoformat(),
         total=len(today_rows),
@@ -118,11 +130,12 @@ def dashboard(
 
     upcoming_rows = list(
         db.scalars(
-            select(Appointment)
-            .where(
-                Appointment.tenant_id == tenant.id,
-                Appointment.start_at >= now,
-                Appointment.status.in_(("pending", "confirmed")),
+            _scope(
+                select(Appointment).where(
+                    Appointment.tenant_id == tenant.id,
+                    Appointment.start_at >= now,
+                    Appointment.status.in_(("pending", "confirmed")),
+                )
             )
             .order_by(Appointment.start_at)
             .limit(5)
@@ -149,39 +162,31 @@ def dashboard(
     start_utc, end_utc = period_bounds_utc(start_day, end_day, tenant.timezone)
 
     grouped = db.execute(
-        select(
-            Appointment.status,
-            func.count(Appointment.id),
-            func.coalesce(func.sum(Appointment.price_cents), 0),
-        )
-        .where(
-            Appointment.tenant_id == tenant.id,
-            Appointment.start_at >= start_utc,
-            Appointment.start_at < end_utc,
-        )
-        .group_by(Appointment.status)
+        _scope(
+            select(
+                Appointment.status,
+                func.count(Appointment.id),
+                func.coalesce(func.sum(Appointment.price_cents), 0),
+            ).where(
+                Appointment.tenant_id == tenant.id,
+                Appointment.start_at >= start_utc,
+                Appointment.start_at < end_utc,
+            )
+        ).group_by(Appointment.status)
     ).all()
     period_counts = {status: int(count) for status, count, _ in grouped}
     total = sum(period_counts.values())
     expected = sum(int(value) for status, _, value in grouped if status not in NO_SHOW_OR_CANCEL)
-    received = (
-        db.scalar(
-            select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
-                Payment.tenant_id == tenant.id,
-                Payment.status == "paid",
-                Payment.paid_at >= start_utc,
-                Payment.paid_at < end_utc,
-            )
-        )
-        or 0
-    )
+    received = _paid_total(start_utc, end_utc)
     served = (
         db.scalar(
-            select(func.count(func.distinct(Appointment.customer_id))).where(
-                Appointment.tenant_id == tenant.id,
-                Appointment.status == "completed",
-                Appointment.start_at >= start_utc,
-                Appointment.start_at < end_utc,
+            _scope(
+                select(func.count(func.distinct(Appointment.customer_id))).where(
+                    Appointment.tenant_id == tenant.id,
+                    Appointment.status == "completed",
+                    Appointment.start_at >= start_utc,
+                    Appointment.start_at < end_utc,
+                )
             )
         )
         or 0
@@ -203,17 +208,7 @@ def dashboard(
     )
     month_first, month_last = month_bounds(local_today)
     month_start, month_end = period_bounds_utc(month_first, month_last, tenant.timezone)
-    month_revenue = (
-        db.scalar(
-            select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
-                Payment.tenant_id == tenant.id,
-                Payment.status == "paid",
-                Payment.paid_at >= month_start,
-                Payment.paid_at < month_end,
-            )
-        )
-        or 0
-    )
+    month_revenue = _paid_total(month_start, month_end)
     return {
         "today": today_summary,
         "today_appointments": today_serialized,
@@ -405,6 +400,11 @@ def list_schedule_blocks(
     db: Session = Depends(get_db),
 ):
     stmt = select(ScheduleBlock).where(ScheduleBlock.tenant_id == ctx.tenant.id)
+    if ctx.role == "barber":
+        own_ids = barber_professional_ids(db, ctx)
+        stmt = stmt.where(
+            or_(ScheduleBlock.professional_id.is_(None), ScheduleBlock.professional_id.in_(own_ids))
+        )
     if date_from:
         stmt = stmt.where(
             ScheduleBlock.end_at >= period_bounds_utc(date_from, date_from, ctx.tenant.timezone)[0]

@@ -93,8 +93,42 @@ def test_production_config_rejects_sqlite_and_weak_secret():
         jwt_secret="k" * 64,
         database_url="postgresql+psycopg://u:p@localhost/db",
         cors_origins="https://app.barbaflow.com.br",
+        cookie_secure=True,
+        frontend_url="https://app.barbaflow.com.br",
+        public_base_url="https://app.barbaflow.com.br",
     )
     assert ok.is_production
+    # Produção exige cookie Secure e URLs HTTPS, e rejeita placeholders conhecidos.
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            jwt_secret="k" * 64,
+            database_url="postgresql+psycopg://u:p@localhost/db",
+            cors_origins="https://app.barbaflow.com.br",
+            cookie_secure=False,
+            frontend_url="https://app.barbaflow.com.br",
+            public_base_url="https://app.barbaflow.com.br",
+        )
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            jwt_secret="k" * 64,
+            database_url="postgresql+psycopg://u:p@localhost/db",
+            cors_origins="https://app.barbaflow.com.br",
+            cookie_secure=True,
+            frontend_url="http://app.barbaflow.com.br",
+            public_base_url="https://app.barbaflow.com.br",
+        )
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            jwt_secret="troque-por-um-segredo-aleatorio-com-48-caracteres-ou-mais-000000",
+            database_url="postgresql+psycopg://u:p@localhost/db",
+            cors_origins="https://app.barbaflow.com.br",
+            cookie_secure=True,
+            frontend_url="https://app.barbaflow.com.br",
+            public_base_url="https://app.barbaflow.com.br",
+        )
 
 
 def test_access_token_expiry(monkeypatch):

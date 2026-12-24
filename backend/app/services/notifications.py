@@ -289,18 +289,17 @@ def deliver_notification(db: Session, notification: Notification) -> Notificatio
     return notification
 
 
-def process_pending(db: Session, limit: int = 100) -> dict[str, int]:
+def process_pending(db: Session, limit: int = 100, tenant_id: int | None = None) -> dict[str, int]:
     now = utcnow()
-    rows = db.scalars(
-        select(Notification)
-        .where(
-            Notification.status == "pending",
-            Notification.channel == "email",
-            or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now),
-        )
-        .order_by(Notification.id)
-        .limit(limit)
-    ).all()
+    stmt = select(Notification).where(
+        Notification.status == "pending",
+        Notification.channel == "email",
+        or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now),
+    )
+    if tenant_id is not None:
+        # Isola a fila por barbearia, mas permite processar avisos globais de conta (ex.: redefinição de senha).
+        stmt = stmt.where(or_(Notification.tenant_id == tenant_id, Notification.tenant_id.is_(None)))
+    rows = db.scalars(stmt.order_by(Notification.id).limit(limit)).all()
     result = {"processed": len(rows), "sent": 0, "failed": 0, "pending": 0, "not_configured": 0}
     for row in rows:
         deliver_notification(db, row)

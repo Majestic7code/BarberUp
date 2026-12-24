@@ -27,11 +27,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET com 48+ caracteres aleatorios no .env}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
       REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost:8080}
+      FRONTEND_URL: ${FRONTEND_URL:-https://localhost:8080}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost:8080}
       TRUST_PROXY_HEADERS: "true"
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-240}
       LOGIN_RATE_LIMIT_PER_MINUTE: ${LOGIN_RATE_LIMIT_PER_MINUTE:-12}

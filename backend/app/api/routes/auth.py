@@ -161,7 +161,16 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
         db.commit()
         _clear_refresh_cookie(response)
         raise HTTPException(status_code=401, detail="Sessão expirada")
-    record.revoked_at = now
+    # Rotação atômica: apenas uma requisição concorrente consegue revogar/consumir o token atual.
+    rotated = db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == record.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    if rotated.rowcount != 1:
+        db.rollback()
+        _clear_refresh_cookie(response)
+        raise HTTPException(status_code=401, detail="Sessão expirada")
     new_raw, _ = _create_refresh_token(db, user, request)
     db.commit()
     _set_refresh_cookie(response, new_raw)
@@ -228,12 +237,18 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
     user = db.get(User, token.user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=400, detail="Token inválido ou expirado")
+    now = utcnow()
     user.password_hash = hash_password(data.password)
-    token.used_at = utcnow()
+    # Invalida todos os tokens de redefinição ainda pendentes deste usuário.
+    db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=now)
+    )
     db.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=utcnow())
+        .values(revoked_at=now)
     )
     log_audit(db, "auth.password_reset", actor=user, entity_type="user", entity_id=user.id)
     db.commit()
@@ -249,10 +264,16 @@ def change_password(
     if verify_password(data.new_password, user.password_hash):
         raise HTTPException(status_code=400, detail="A nova senha deve ser diferente da atual")
     user.password_hash = hash_password(data.new_password)
+    now = utcnow()
     db.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=utcnow())
+        .values(revoked_at=now)
+    )
+    db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=now)
     )
     log_audit(db, "auth.password_changed", actor=user, entity_type="user", entity_id=user.id)
     db.commit()

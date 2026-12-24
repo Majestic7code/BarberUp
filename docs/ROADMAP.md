@@ -18,12 +18,13 @@
 - [x] Página pública: dados, disponibilidade, booking em 7 etapas, gerenciamento seguro, edição, cancelamento, lookup com rotação de token
 - [x] CRM de clientes: busca, histórico, exportação LGPD, anonimização
 - [x] Plataforma: estatísticas (6 indicadores), tenants, usuários, auditoria, configurações — sem planos/assinaturas/checkout
-- [x] CLI: `init-db`, `create-superadmin`, `create-tenant-owner`, `reset-password`, `import-legacy`, `seed-demo`, `process-notifications`, `send-reminders`
+- [x] CLI: `init-db`, `create-superadmin`, `create-tenant-owner`, `create-barber-access`, `reset-password`, `import-legacy`, `seed-demo`, `process-notifications`, `send-reminders`
 - [x] Health/readiness, Sentry opcional
-- [x] Testes: **59 testes pytest passando**; ruff sem achados
+- [x] Revisão final: RBAC do barbeiro (próprios atendimentos/clientes/dashboard, sincronização ao desativar profissional), validação de nulos, rotação atômica de refresh, revogação de sessões, fila de e-mail isolada por tenant, configuração de produção endurecida, `pip-audit` limpo
+- [x] Testes: **67 testes pytest passando**; ruff sem achados
 
 ### Frontend
-- [x] React 18 + TypeScript + Vite 6 + React Router 6 + Lucide
+- [x] React 18 + TypeScript + Vite 6 + React Router 7 + Lucide (`react-router-dom` 7.18.8+, `npm audit` 0 vulnerabilidades)
 - [x] Design system preto/dourado/creme, fontes Inter/Manrope, responsivo mobile-first
 - [x] Landing com dois caminhos separados (cliente / barbeiro) e dois blocos de recursos, redirecionando autenticados para sua área
 - [x] Login da equipe (`/login`), login/cadastro/recuperação do cliente (`/cliente/login`, `/cliente/cadastro`), privacidade
@@ -32,12 +33,13 @@
 - [x] Painel da barbearia `/app` (visão geral, agenda, serviços, profissionais, horários, clientes, financeiro, notificações com central/fila, configurações, auditoria) com RBAC na navegação e dados reais
 - [x] Painel da plataforma `/plataforma` (visão geral, barbearias, usuários, auditoria, configurações)
 - [x] Lint sem erros, `tsc --noEmit` sem erros, `vite build` OK
-- [x] E2E Playwright/Chrome: **11 fluxos passando** (inclui cliente, barbeiro, dono e superadmin)
+- [x] E2E Playwright/Chrome: **12 fluxos passando** (inclui cliente, barbeiro com agenda própria e bloqueio de páginas administrativas, dono, superadmin e isolamento entre duas barbearias)
 
 ### Deploy e documentação
 - [x] `.gitignore`, `.env.example`, `.env.development.example`, `.dockerignore`
-- [x] `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `docker-compose.yml`
-- [x] `DEPLOYMENT.md`, `README.md`, auditoria do projeto, arquitetura, auditoria de segurança, roadmap, fluxo Git
+- [x] Scripts Windows `start-barbaflow.ps1` / `stop-barbaflow.ps1` e configuração local persistente `backend/.env` (fora do Git)
+- [x] `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf` (X-Forwarded-For seguro), `docker-compose.yml` (cookies Secure/HTTPS por padrão)
+- [x] `DEPLOYMENT.md`, `README.MD` (início rápido, guia do dia a dia, backup/restauração, solução de problemas), auditoria do projeto, arquitetura, auditoria de segurança, roadmap, fluxo Git
 
 ### Integrações externas
 - [x] Código implementado para PostgreSQL/`psycopg`, SMTP real e Sentry
@@ -46,8 +48,8 @@
 ## Pendências imediatas (pré-go-live)
 
 1. **Validar PostgreSQL em runtime**: subir `docker compose`, rodar `alembic upgrade head` (incluindo `9b3f5c7d1a20`), confirmar `btree_gist` + constraint de exclusão de agenda, executar backup/restore de teste. (Código pronto, execução pendente.)
-2. **Provisionar superadmin e primeiro dono/barbearia** no ambiente de produção via CLI (`create-superadmin`, `create-tenant-owner`, nunca senha padrão).
-3. **Ativar TLS/domínio** e definir `COOKIE_SECURE=true`, `CORS_ORIGINS`, `FRONTEND_URL`, `PUBLIC_BASE_URL`.
+2. **Provisionar superadmin e primeiro dono/barbearia** no ambiente de produção via CLI (`create-superadmin`, `create-tenant-owner`, nunca senha padrão); logins de barbeiro via `create-barber-access` (limitação: sem tela de convite).
+3. **Ativar TLS/domínio** e definir `COOKIE_SECURE=true`, `COOKIE_SAMESITE=lax`, `CORS_ORIGINS`/`FRONTEND_URL`/`PUBLIC_BASE_URL` em `https://` (exigidos pela validação de produção).
 4. **Integrações**: configurar SMTP (e Sentry, se desejado) em staging, validar envio real, reset de senha, lembretes e fila ponta a ponta e só então promover.
 5. **Agendador de notificações**: configurar cron/worker (`process-notifications` a cada 5 min; `send-reminders` diário) ou evoluir para fila externa.
 6. **CI/CD**: rodar em pipeline `ruff`, `pytest`, `npm run lint`, `tsc --noEmit`, `npm run build`, Playwright e (idealmente) `pip-audit`/`npm audit`; deploy com migração como job separado.

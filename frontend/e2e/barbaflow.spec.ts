@@ -381,6 +381,20 @@ test('barbeiro acessa o painel com permissões restritas e consulta sua central 
     await markButton.click()
     await expect(item).toContainText('Lida')
   }
+
+  // Agenda do barbeiro demo: vinculada a Rafael Almeida, sem dados de Bruno Costa.
+  await nav.getByRole('link', { name: 'Agenda', exact: true }).click()
+  await expect(page).toHaveURL(/\/app\/agenda$/)
+  await expect(page.getByRole('heading', { name: 'Agenda', level: 1 })).toBeVisible()
+  const professionalFilter = page.locator('select[aria-label="Filtrar por profissional"]')
+  await expect(professionalFilter.locator('option', { hasText: 'Rafael Almeida' })).toHaveCount(1)
+  await expect(professionalFilter.locator('option', { hasText: 'Bruno Costa' })).toHaveCount(0)
+
+  // Páginas administrativas são bloqueadas também no frontend para o barbeiro.
+  await page.goto('/app/configuracoes')
+  await expect(page.getByRole('heading', { name: 'Acesso restrito à gestão' })).toBeVisible()
+  await page.goto('/app/financeiro')
+  await expect(page.getByRole('heading', { name: 'Acesso restrito à gestão' })).toBeVisible()
 })
 
 test('dono acompanha a fila de notificações e vê o SMTP como não configurado', async ({ page }) => {
@@ -436,4 +450,107 @@ test('superadmin acessa o painel da plataforma, consulta gestão e salva configu
   await page.getByRole('button', { name: /Salvar configurações/ }).click()
   await expect(page.locator('.toast').getByText('Configurações da plataforma salvas')).toBeVisible()
   await expect(nameInput).toHaveValue('BarbaFlow E2E')
+})
+
+test('isolamento entre barbearias: segunda empresa não vaza dados nem aceita acesso cruzado', async ({ page, request }) => {
+  const isolationId = Date.now().toString().slice(-6)
+  const ownerEmail2 = `dona.isolada.${isolationId}@example.com`
+  const ownerPassword2 = 'OwnerIso#Test12345'
+  const shopName2 = `Barbearia Isolada ${isolationId}`
+  const slug2 = `isolada-${isolationId}`
+  const customerName2 = `Cliente Isolado ${isolationId}`
+  const customerPhone2 = `11955${isolationId}0`
+
+  // Superadmin cria a segunda barbearia e o respectivo dono.
+  const superLogin = await request.post('/api/auth/login', {
+    data: { email: 'super@barbaflow.com', password: 'Super#Test12345' },
+  })
+  expect(superLogin.ok()).toBeTruthy()
+  const superToken = (await superLogin.json()).access_token as string
+  const createdShop = await request.post('/api/platform/tenants', {
+    headers: { Authorization: `Bearer ${superToken}` },
+    data: {
+      name: shopName2,
+      slug: slug2,
+      email: `contato.${isolationId}@example.com`,
+      owner_name: 'Dona Isolada',
+      owner_email: ownerEmail2,
+      owner_password: ownerPassword2,
+      owner_phone: '11955554444',
+      timezone: 'America/Sao_Paulo',
+      city: 'Curitiba',
+      state: 'PR',
+    },
+  })
+  expect(createdShop.status(), await createdShop.text()).toBe(201)
+  const tenant2 = await createdShop.json()
+
+  // A segunda empresa cria serviço, profissional e cliente próprios.
+  const login2 = await request.post('/api/auth/login', {
+    data: { email: ownerEmail2, password: ownerPassword2 },
+  })
+  expect(login2.ok()).toBeTruthy()
+  const auth2 = await login2.json()
+  expect(auth2.tenants.some((t: { tenant_id: number; role: string }) => t.tenant_id === tenant2.id && t.role === 'owner')).toBeTruthy()
+  const headers2 = {
+    Authorization: `Bearer ${auth2.access_token}`,
+    'X-Tenant-Id': String(tenant2.id),
+  }
+  const service2 = await request.post('/api/barber/services', {
+    headers: headers2,
+    data: { name: 'Corte Isolado', price_cents: 4500, duration_minutes: 30 },
+  })
+  expect(service2.status(), await service2.text()).toBe(201)
+  const service2Body = await service2.json()
+  const professional2 = await request.post('/api/barber/professionals', {
+    headers: headers2,
+    data: { name: 'Barbeiro Isolado', is_active: true, service_ids: [service2Body.id] },
+  })
+  expect(professional2.status(), await professional2.text()).toBe(201)
+  const customer2 = await request.post('/api/barber/customers', {
+    headers: headers2,
+    data: { name: customerName2, phone: customerPhone2 },
+  })
+  expect(customer2.status(), await customer2.text()).toBe(201)
+  const customer2Id = (await customer2.json()).id as number
+
+  // Login de um dono de outra barbearia nunca recebe acesso aos dados da segunda empresa.
+  const demoLogin = await request.post('/api/auth/login', {
+    data: { email: 'dono@demo.barbaflow.com', password: 'Demo#Test12345' },
+  })
+  expect(demoLogin.ok()).toBeTruthy()
+  const demoAuth = await demoLogin.json()
+  const demoTenant = demoAuth.tenants.find((t: { slug: string }) => t.slug === 'demo')
+  expect(demoTenant).toBeTruthy()
+  const demoHeaders = {
+    Authorization: `Bearer ${demoAuth.access_token}`,
+    'X-Tenant-Id': String(demoTenant.tenant_id),
+  }
+  // Recurso da segunda empresa com contexto da demo: inexistente (404).
+  expect((await request.get(`/api/barber/customers/${customer2Id}`, { headers: demoHeaders })).status()).toBe(404)
+  expect(
+    (await request.patch(`/api/barber/customers/${customer2Id}`, { headers: demoHeaders, data: { name: 'Hack' } })).status(),
+  ).toBe(404)
+  // Trocar o header X-Tenant-Id para o tenant da segunda empresa: negado (403).
+  const forgedHeaders = { Authorization: `Bearer ${demoAuth.access_token}`, 'X-Tenant-Id': String(tenant2.id) }
+  expect((await request.get('/api/barber/dashboard', { headers: forgedHeaders })).status()).toBe(403)
+  expect((await request.get(`/api/barber/customers/${customer2Id}`, { headers: forgedHeaders })).status()).toBe(403)
+  expect((await request.get('/api/barber/services', { headers: forgedHeaders })).status()).toBe(403)
+  // Busca na demo não encontra o cliente da outra empresa.
+  const demoSearch = await request.get('/api/barber/customers', {
+    headers: demoHeaders,
+    params: { search: customerName2 },
+  })
+  expect(demoSearch.status()).toBe(200)
+  expect((await demoSearch.json()).total).toBe(0)
+
+  // A dona da segunda empresa entra pela interface e vê apenas a própria barbearia.
+  await login(page, ownerEmail2, ownerPassword2)
+  await expect(page).toHaveURL(/\/app$/)
+  await expect(page.getByRole('heading', { name: `Olá, ${shopName2}`, level: 1 })).toBeVisible()
+  const nav = page.locator('nav.nav')
+  await nav.getByRole('link', { name: 'Clientes', exact: true }).click()
+  await expect(page).toHaveURL(/\/app\/clientes$/)
+  await expect(page.locator('table').getByText(customerName2).first()).toBeVisible()
+  await expect(page.locator('table').getByText(customer1.name)).toHaveCount(0)
 })

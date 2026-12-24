@@ -1,11 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, client_ip, require_tenant
 from app.core.security import normalize_email, normalize_phone
 from app.core.timeutils import utcnow
-from app.db.models import Appointment, Customer, Professional, ProfessionalService, Service
+from app.db.models import (
+    Appointment,
+    Customer,
+    Professional,
+    ProfessionalService,
+    Service,
+    TenantMember,
+)
 from app.db.session import get_db
 from app.schemas.barber import (
     AppointmentOut,
@@ -22,6 +30,7 @@ from app.schemas.barber import (
 from app.schemas.common import MessageOut
 from app.services.audit import log_audit
 from app.services.barber_helpers import (
+    barber_professional_ids,
     owned_customer,
     owned_professional,
     owned_service,
@@ -92,11 +101,14 @@ def create_service(
     db: Session = Depends(get_db),
 ):
     name = data.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Informe o nome do serviço")
+    # A constraint UNIQUE (tenant_id, name) cobre também serviços removidos (soft delete),
+    # que permanecem referenciados pelo histórico de atendimentos.
     duplicate = db.scalars(
         select(Service.id).where(
             Service.tenant_id == ctx.tenant.id,
             func.lower(Service.name) == name.lower(),
-            Service.deleted_at.is_(None),
         )
     ).first()
     if duplicate:
@@ -112,7 +124,11 @@ def create_service(
         sort_order=data.sort_order,
     )
     db.add(service)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Já existe um serviço com este nome") from None
     if data.professional_ids is None:
         professional_ids = list(
             db.scalars(
@@ -157,12 +173,13 @@ def update_service(
     changes = data.model_dump(exclude_unset=True)
     if "name" in changes and changes["name"]:
         new_name = changes["name"].strip()
+        if not new_name:
+            raise HTTPException(status_code=422, detail="Informe o nome do serviço")
         duplicate = db.scalars(
             select(Service.id).where(
                 Service.tenant_id == ctx.tenant.id,
                 func.lower(Service.name) == new_name.lower(),
                 Service.id != service.id,
-                Service.deleted_at.is_(None),
             )
         ).first()
         if duplicate:
@@ -197,7 +214,11 @@ def update_service(
         meta={"fields": list(data.model_fields_set)},
         ip_address=client_ip(request),
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Já existe um serviço com este nome") from None
     return serialize_services(db, [service])[0]
 
 
@@ -244,6 +265,41 @@ def delete_service(
 
 
 # ---------------------------------------------------------------- Professionals
+def _sync_barber_membership(db: Session, ctx: TenantContext, professional: Professional, active: bool) -> None:
+    """Ativar/desativar um profissional reflete no vínculo de acesso do barbeiro vinculado."""
+    if not professional.user_id:
+        return
+    member = db.scalars(
+        select(TenantMember).where(
+            TenantMember.tenant_id == ctx.tenant.id,
+            TenantMember.user_id == professional.user_id,
+            TenantMember.role == "barber",
+        )
+    ).first()
+    if member:
+        member.is_active = active
+
+
+@router.get("/me/professional", response_model=ProfessionalOut | None)
+def my_professional(
+    ctx: TenantContext = Depends(require_tenant()), db: Session = Depends(get_db)
+):
+    """Profissional vinculado ao usuário logado (usado pelo painel do papel barber)."""
+    if ctx.role != "barber":
+        return None
+    professional = db.scalars(
+        select(Professional)
+        .where(
+            Professional.tenant_id == ctx.tenant.id,
+            Professional.user_id == ctx.user.id,
+            Professional.deleted_at.is_(None),
+        )
+        .order_by(Professional.id)
+        .limit(1)
+    ).first()
+    return serialize_professionals(db, [professional])[0] if professional else None
+
+
 @router.get("/professionals", response_model=list[ProfessionalOut])
 def list_professionals(
     include_inactive: bool = False,
@@ -315,6 +371,8 @@ def update_professional(
         changes["email"] = str(changes["email"])
     for key, value in changes.items():
         setattr(professional, key, value)
+    if "is_active" in changes:
+        _sync_barber_membership(db, ctx, professional, bool(changes["is_active"]))
     if service_ids is not None:
         valid_ids = _validate_service_ids(db, ctx, service_ids)
         existing = db.scalars(
@@ -370,6 +428,7 @@ def delete_professional(
         )
     professional.deleted_at = utcnow()
     professional.is_active = False
+    _sync_barber_membership(db, ctx, professional, False)
     db.execute(
         ProfessionalService.__table__.delete().where(
             ProfessionalService.tenant_id == ctx.tenant.id,
@@ -390,6 +449,24 @@ def delete_professional(
 
 
 # ---------------------------------------------------------------- Customers
+def _ensure_customer_visible(db: Session, ctx: TenantContext, customer: Customer) -> None:
+    """Barbeiro só acessa clientes com os quais já tem atendimento no próprio expediente."""
+    if ctx.role != "barber":
+        return
+    own_ids = barber_professional_ids(db, ctx)
+    exists = db.scalars(
+        select(Appointment.id)
+        .where(
+            Appointment.tenant_id == ctx.tenant.id,
+            Appointment.customer_id == customer.id,
+            Appointment.professional_id.in_(own_ids),
+        )
+        .limit(1)
+    ).first()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado")
+
+
 @router.get("/customers")
 def list_customers(
     search: str | None = None,
@@ -399,6 +476,16 @@ def list_customers(
     db: Session = Depends(get_db),
 ):
     stmt = select(Customer).where(Customer.tenant_id == ctx.tenant.id, Customer.deleted_at.is_(None))
+    if ctx.role == "barber":
+        own_ids = barber_professional_ids(db, ctx)
+        stmt = stmt.where(
+            Customer.id.in_(
+                select(Appointment.customer_id).where(
+                    Appointment.tenant_id == ctx.tenant.id,
+                    Appointment.professional_id.in_(own_ids),
+                )
+            )
+        )
     if search and search.strip():
         pattern = f"%{search.strip().lower()}%"
         digits = normalize_phone(search)
@@ -465,6 +552,7 @@ def get_customer(
     customer_id: int, ctx: TenantContext = Depends(require_tenant()), db: Session = Depends(get_db)
 ):
     customer = owned_customer(db, ctx, customer_id)
+    _ensure_customer_visible(db, ctx, customer)
     return serialize_customers(db, [customer])[0]
 
 
@@ -476,6 +564,7 @@ def customer_appointments(
     db: Session = Depends(get_db),
 ):
     customer = owned_customer(db, ctx, customer_id)
+    _ensure_customer_visible(db, ctx, customer)
     rows = list(
         db.scalars(
             select(Appointment)

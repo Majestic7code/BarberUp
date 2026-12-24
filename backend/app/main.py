@@ -5,7 +5,8 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -107,6 +108,20 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if not settings.is_production else None,
     )
 
+    def _apply_security_headers(response: Response, *, https: bool = False) -> None:
+        response.headers["X-Request-ID"] = response.headers.get("X-Request-ID", "")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        )
+        if settings.is_production and https:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
     @app.middleware("http")
     async def observability_and_security(request: Request, call_next):
         started = time.perf_counter()
@@ -114,6 +129,7 @@ def create_app() -> FastAPI:
         request.state.request_id = request_id
         path = request.url.path
         ip = client_ip(request)
+        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
         rule = _rate_limit_rule(request.method, path)
         if rule:
             limit, bucket = rule
@@ -124,6 +140,7 @@ def create_app() -> FastAPI:
                     content={"detail": "Muitas requisições. Aguarde um instante e tente novamente."},
                     headers={"Retry-After": str(retry_after), "X-Request-ID": request_id},
                 )
+                _apply_security_headers(response, https=is_https)
                 return response
         try:
             response = await call_next(request)
@@ -137,19 +154,7 @@ def create_app() -> FastAPI:
             )
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
         response.headers["X-Request-ID"] = request_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-        )
-        if settings.is_production and (
-            request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-        ):
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        _apply_security_headers(response, https=is_https)
         request_logger.info(
             "request",
             extra={
@@ -181,6 +186,22 @@ def create_app() -> FastAPI:
             headers=getattr(exc, "headers", None),
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        # Não devolve o valor enviado (input): evita ecoar senhas/tokens em respostas 422.
+        detail = [
+            {
+                "loc": list(error.get("loc", ())),
+                "msg": error.get("msg", "Dados inválidos"),
+                "type": error.get("type", "value_error"),
+            }
+            for error in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={"detail": detail, "request_id": getattr(request.state, "request_id", None)},
+        )
+
     prefix = settings.api_prefix
     for router in (
         auth.router,
@@ -205,8 +226,9 @@ def create_app() -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa_fallback(full_path: str):
-            candidate = (FRONTEND_DIST / full_path).resolve()
-            if candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve())):
+            root = FRONTEND_DIST.resolve()
+            candidate = (root / full_path).resolve()
+            if candidate.is_file() and candidate.is_relative_to(root):
                 return FileResponse(candidate)
             if full_path.startswith(("api/", "health")):
                 return JSONResponse(status_code=404, content={"detail": "Recurso não encontrado"})

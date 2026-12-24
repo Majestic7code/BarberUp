@@ -40,10 +40,10 @@ BarbaFlow é um SaaS multi-tenant para barbearias com três superfícies autenti
 backend/
   app/
     main.py                  # create_app, middlewares, routers, rate limits, SPA fallback
-    cli.py                   # init-db, create-superadmin, create-tenant-owner, reset-password,
-                             # import-legacy, seed-demo, send-reminders, process-notifications
+    cli.py                   # init-db, create-superadmin, create-tenant-owner, create-barber-access,
+                             # reset-password, import-legacy, seed-demo, send-reminders, process-notifications
     core/                    # config, security, rate_limit, timeutils, logging
-    db/                      # base (declarative), models (24 tabelas, legado preservado), session/guards
+    db/                      # base (declarative), models (24 tabelas + alembic_version, legado preservado), session/guards
     schemas/                 # common, auth, client, platform, barber, public
     services/                # booking, billing (operacional/stats), notifications, audit, barber_helpers
     api/
@@ -51,7 +51,7 @@ backend/
       routes/                # auth, client, platform, barber, barber_catalog, appointments,
                              # finance, barber_notifications, public, health
   migrations/                # Alembic (env.py + versions/66bd6eb26592 + 9b3f5c7d1a20)
-  tests/                     # 59 testes (unit, integração, segurança, isolamento, notificações)
+  tests/                     # 67 testes (unit, integração, segurança, isolamento, notificações, revisão final)
   requirements.txt / requirements-dev.txt / pyproject.toml / alembic.ini
   Dockerfile
 
@@ -71,15 +71,15 @@ frontend/
       platform/              # Overview, Tenants, Users, Audit, Settings
       auth.tsx, Privacy.tsx
     App.tsx / main.tsx
-  e2e/                       # barbaflow.spec.ts (11 fluxos) + start-backend.mjs (seed/servidor)
+  e2e/                       # barbaflow.spec.ts (12 fluxos) + start-backend.mjs (seed/servidor)
   playwright.config.ts
   Dockerfile / nginx.conf
 
 docs/                        # esta documentação
-docker-compose.yml / .env.example / DEPLOYMENT.md / README.md
+docker-compose.yml / .env.example / DEPLOYMENT.md / README.MD
 ```
 
-## 3. Modelo de dados (24 tabelas)
+## 3. Modelo de dados (24 tabelas da aplicação + `alembic_version`)
 
 | Tabela | Finalidade | Pontos-chave |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ Todas as tabelas de negócio carregam `tenant_id` com indexação adequada. Rest
 ## 4. Autenticação, sessão e tipos de conta
 
 - **Conta de cliente:** `User.platform_role="user"` **sem** `TenantMember`; vinculada a registros `Customer` de uma ou mais barbearias via `customers.user_id` (mesmo tenant). Cadastro público em `POST /api/client/register` cria apenas esse tipo de conta — nunca cria `owner`/`manager`/`barber`/`superadmin`. `POST /api/client/login` recusa contas de equipe/superadmin com 403 e mensagem orientando o login da equipe.
-- **Conta de equipe:** `User.platform_role="user"` com `TenantMember` ativo (`owner`/`manager`/`barber`). Criada pelo superadmin na plataforma ou pelo CLI `seed-demo` (apenas desenvolvimento). Não existe cadastro público de equipe.
+- **Conta de equipe:** `User.platform_role="user"` com `TenantMember` ativo (`owner`/`manager`/`barber`). Dono é criado pelo superadmin na plataforma ou por `create-tenant-owner`; barbeiro por `create-barber-access` (vinculado a `professionals.user_id`) ou `seed-demo` (desenvolvimento); não existe cadastro público de equipe. `manager` ainda não tem fluxo de provisionamento em UI.
 - **Superadmin:** `platform_role="superadmin"`, provisionado apenas via CLI `create-superadmin` (sem senha padrão).
 - `POST /api/auth/login` autentica qualquer conta e retorna `user` + `tenants` (vazio para cliente). `require_client` aceita apenas `platform_role == "user"` **e** sem vínculo ativo em `tenant_members`; `require_tenant` exige vínculo ativo no tenant do header `X-Tenant-Id`.
 
@@ -126,7 +126,7 @@ Todas as tabelas de negócio carregam `tenant_id` com indexação adequada. Rest
 
 1. Access token JWT HS256 de curta duração (15 min; claims `sub`, `role`, `type`, `iat`, `exp`, `jti`) mantido apenas em memória no frontend.
 2. Refresh token opaco (48 bytes aleatórios) em cookie `httpOnly`, `SameSite=lax`, `Secure` conforme config, `path=/api/auth`; no banco só existe `hash_token(raw)`. É compartilhado por cliente e equipe (endpoints `/api/auth/refresh` e `/api/auth/logout`).
-3. Rotação a cada refresh (revoga o anterior); logout, troca e reset de senha revogam refresh tokens.
+3. Rotação atômica a cada refresh (`UPDATE ... WHERE revoked_at IS NULL`, impedindo reutilização concorrente); logout, troca/reset de senha, desativação de usuário e comandos CLI de senha/acesso revogam refresh tokens; reset/troca de senha também invalidam tokens de reset pendentes.
 4. `forgot-password` gera token de uso único (hash em banco) e enfileira e-mail transacional `password_reset` (status `pending` se SMTP configurado; `not_configured` sem SMTP; nada é simulado). Link: `FRONTEND_URL/redefinir-senha?token=...`.
 
 ### Multi-tenancy
@@ -140,17 +140,18 @@ Todas as tabelas de negócio carregam `tenant_id` com indexação adequada. Rest
 
 | Área | `owner` | `manager` | `barber` | Cliente | Superadmin |
 | --- | --- | --- | --- | --- | --- |
-| Dashboard, agenda, serviços/profissionais/horários/bloqueios (leitura), clientes (leitura/criação/edição) | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Criar/editar serviços, profissionais, horários, bloqueios; configurar barbearia | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Financeiro (resumo, pagamentos, despesas, CSV) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Visão geral/agenda e catálogo (leitura) | ✅ | ✅ | ✅ (somente próprio expediente na agenda/visão geral) | ❌ | ❌ |
+| Serviços, profissionais, horários, bloqueios (escrita) e configurações da barbearia | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Financeiro (resumo, pagamentos, despesas, CSV; excluir pagamento só owner) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Clientes (CRM/LGPD) | ✅ | ✅ | 👁️ leitura apenas dos próprios clientes | ❌ | ❌ |
 | Central in-app própria (marcar lidas) | ✅ | ✅ | ✅ | ✅ (`/api/client/notifications`) | ❌ |
 | Fila/status de e-mail, processar, gerar lembretes (`inbox=false` e visão geral) | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Exportar/anonimizar cliente (LGPD) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Exportar/anonimizar cliente (LGPD) | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Auditoria da barbearia | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Próprios agendamentos, agendar, cancelar/reagendar conforme regras da barbearia | ❌ | ❌ | ❌ | ✅ | ❌ |
 | `/api/platform/*` (barbearias, usuários, auditoria global, configurações, estatísticas) | ❌ | ❌ | ❌ | ❌ | ✅ |
 
-No frontend, itens de navegação `ownerOnly` são ocultados para `barber`, mas a autorização efetiva é sempre do backend.
+No backend, o papel `barber` só enxerga/gerencia atendimentos cujo `professional_id` pertence a um `Professional` ativo vinculado ao seu `user_id`; clientes visíveis são os que têm atendimento nesse expediente; tentativas com IDs alheios retornam 404 (e criar/editar para outro profissional retorna 403). Desativar o profissional sincroniza `TenantMember.is_active=false` (e reativar reativa). No frontend, itens restritos são ocultados na navegação e as rotas `/app/financeiro`, `/app/configuracoes` e `/app/auditoria` usam `RequireManagement` (bloqueio também por URL direta), mas a autorização efetiva é sempre do backend.
 
 ## 5. Agendamento público e disponibilidade
 
@@ -202,6 +203,7 @@ pending ──► confirmed ──► in_progress ──► completed
 - **E-mail real via SMTP:** `channel="email"`, `provider="smtp"`. Eventos transacionais (`booking_confirmed`, `booking_cancelled`, `booking_rescheduled`, `password_reset`) são sempre enfileirados para o e-mail do destinatário; `booking_created` e `booking_reminder` exigem `consent_email` do cliente. Novo agendamento envia e-mail para `tenant.email`, se existir.
 - Estado inicial: `pending` se `settings.smtp_enabled` (`SMTP_HOST` + `SMTP_FROM`), senão `not_configured` (nunca simulado).
 - `deliver_notification`/`process_pending` só marcam `sent` após `smtplib.SMTP.send_message` real; erro mantém `pending`, incrementa `attempts`, grava `last_error` e agenda retry com backoff `2**attempts` minutos até `max_attempts` (`failed`). Itens `in_app` não passam pela fila de e-mail.
+- `process_pending(tenant_id=...)` (rota `POST /api/barber/notifications/process`) processa apenas a fila da barbearia + avisos globais de conta (`tenant_id IS NULL`, ex.: redefinição de senha); a CLI sem filtro processa toda a fila.
 - Sem SMTP, `process_pending` não envia nada e o status permanece `not_configured`/`pending` conforme o registro.
 
 ## 9. Auditoria
@@ -212,7 +214,7 @@ pending ──► confirmed ──► in_progress ──► completed
 
 ## 10. Frontend
 
-- **Roteamento:** React Router 6; rotas públicas (`/`, `/login`, `/cliente/login`, `/cliente/cadastro`, `/forgot-password`, `/redefinir-senha`, `/privacidade`, `/b/:slug`, `/meus-agendamentos`); área do cliente protegida `/cliente` (index, `/agendar`, `/notificacoes`) com `RequireClient`; painel da barbearia `/app/*` com `RequireAuth` + `RequireTenant`; plataforma `/plataforma/*` com `RequireSuperadmin`.
+- **Roteamento:** React Router 7 (`react-router-dom` 7.18.8+); rotas públicas (`/`, `/login`, `/cliente/login`, `/cliente/cadastro`, `/forgot-password`, `/redefinir-senha`, `/privacidade`, `/b/:slug`, `/meus-agendamentos`); área do cliente protegida `/cliente` (index, `/agendar`, `/notificacoes`) com `RequireClient`; painel da barbearia `/app/*` com `RequireAuth` + `RequireTenant` (e `RequireManagement` em financeiro/configurações/auditoria para bloquear `barber`); plataforma `/plataforma/*` com `RequireSuperadmin`.
 - **Redirecionamento por perfil:** `homePathFor(user, tenants)` → `/` sem sessão, `/plataforma` superadmin, `/cliente` cliente sem vínculos de equipe, `/app` equipe. A landing redireciona usuário autenticado para sua área.
 - **Sessão:** `AuthContext` mantém access token em memória, restaura via refresh cookie, expõe `login`, `loginClient`, `registerClient`, `logout`, `refreshMe`, troca de tenant ativo; login da equipe (`/login`) e login do cliente (`/cliente/login`) são separados e redirecionam contas ao destino correto.
 - **Landing:** dois caminhos visuais separados — “Sou cliente — Agendar atendimento” e “Sou barbeiro — Acessar minha barbearia” — e dois blocos de recursos (cliente x barbearia), mantendo a identidade preto/dourado/creme.
@@ -225,13 +227,14 @@ pending ──► confirmed ──► in_progress ──► completed
 
 ## 11. Configuração, logs e erros
 
-- `Settings` (pydantic-settings) lê `.env` do backend/raiz e variáveis de ambiente; em `ENVIRONMENT=production` valida `JWT_SECRET` forte, `DATABASE_URL` não-SQLite e CORS sem `*`. Sem `JWT_SECRET` em dev, gera segredo efêmero e emite aviso. Não há configuração de Stripe/WhatsApp.
+- `Settings` (pydantic-settings) lê `.env` do backend/raiz e variáveis de ambiente; em `ENVIRONMENT=production` valida `JWT_SECRET` forte (sem `dev`/`change`/`troque`), `DATABASE_URL` não-SQLite, `CORS_ORIGINS` somente `https://` sem `*`, `COOKIE_SECURE=true` e `FRONTEND_URL`/`PUBLIC_BASE_URL` em `https://`. `COOKIE_SAMESITE` aceita `lax`/`strict`/`none`. Sem `JWT_SECRET` em dev, gera segredo efêmero e emite aviso. Não há configuração de Stripe/WhatsApp.
 - Logs JSON via `logging` com `request_id`; middleware adiciona `X-Request-ID` na resposta (aceita o do cliente limitado a 64 chars), mede duração, trata exceções não capturadas retornando 500 genérico sem vazamento de stack.
-- Erros HTTP padronizados `{detail, request_id}`.
+- Erros HTTP padronizados `{detail, request_id}`; erros de validação (422) retornam `loc`, `msg` e `type` sem ecoar `input` (senhas/tokens).
 - Rate limits: bucket `auth` para login/forgot/reset e register/login de cliente; bucket `public-booking` (30/min) para criação pública, criação pelo cliente e lookup.
 
 ## 12. Banco de dados e execução
 
 - `app/db/session.py`: engine com `pool_pre_ping`; SQLite recebe PRAGMAs (`foreign_keys=ON`, `busy_timeout`, `journal_mode=WAL`); PostgreSQL usa pool 10/overflow 20/recycle 1800s. `init_db()` cria schema quando `AUTO_CREATE_SCHEMA=true` e sempre chama `ensure_integrity_guards()`.
-- Migrações versionadas com Alembic (`backend/migrations`): `66bd6eb26592` (schema inicial, 24 tabelas) e `9b3f5c7d1a20` (contas de cliente + notificações in-app, aditiva/reversível).
+- Migrações versionadas com Alembic (`backend/migrations`): `66bd6eb26592` (schema inicial, 24 tabelas da aplicação) e `9b3f5c7d1a20` (contas de cliente + notificações in-app, aditiva/reversível). No SQLite local a tabela `alembic_version` totaliza 25 tabelas no `sqlite_master`.
 - Em produção, `AUTO_CREATE_SCHEMA=false` e `alembic upgrade head` no deploy.
+- Operação local Windows: `start-barbaflow.ps1` / `stop-barbaflow.ps1` na raiz + `backend/.env` persistente; banco em `backend/data/barbaflow.db`.

@@ -2,7 +2,7 @@
 
 ## 1. Sumário
 
-A auditoria cobre o código legado (BarberUp) e a nova base (BarbaFlow), incluindo a entrega de **contas de cliente, central in-app, SMTP real e remoção de checkout/WhatsApp**. As vulnerabilidades críticas do legado foram eliminadas por reconstrução; os controles abaixo estão implementados e cobertos por testes automatizados (**59 testes de backend**, incluindo suítes dedicadas de segurança, isolamento multi-tenant, contas de cliente, notificações e provisionamento, + **11 fluxos E2E**). Riscos residuais e itens que dependem de infraestrutura/credenciais estão listados com honestidade na seção 6.
+A auditoria cobre o código legado (BarberUp) e a nova base (BarbaFlow), incluindo a entrega de **contas de cliente, central in-app, SMTP real e remoção de checkout/WhatsApp** e a **revisão final** (scripts Windows, configuração persistente, RBAC do barbeiro, endurecimento de sessão/produção e auditoria de dependências). Os controles abaixo estão implementados e cobertos por testes automatizados (**67 testes de backend**, incluindo suítes dedicadas de segurança, isolamento multi-tenant, contas de cliente, notificações, provisionamento e revisão final, + **12 fluxos E2E**, incluindo isolamento entre duas barbearias). Riscos residuais e itens que dependem de infraestrutura/credenciais estão listados com honestidade na seção 6.
 
 ## 2. Vulnerabilidades encontradas no legado e correção
 
@@ -72,9 +72,18 @@ A auditoria cobre o código legado (BarberUp) e a nova base (BarbaFlow), incluin
 - CSV export com sanitização de células iniciadas por `= + - @` (mitiga CSV injection).
 - Dependências fixadas por faixa de versão em `requirements.txt`/`package-lock.json`.
 
+### Correções da revisão final
+- **RBAC do barbeiro no backend:** antes, rotas de agendamentos, dashboard e clientes permitiam que qualquer membro lesse/editasse dados de toda a barbearia. Agora o papel `barber` só lista/gerencia atendimentos e clientes do(s) profissional(is) vinculado(s) (`professionals.user_id`), não cria/edita atendimento de outro profissional (403/404) e não acessa financeiro, configurações, auditoria, exportação/anonimização nem processamento de fila. Desativar o profissional sincroniza `tenant_members.is_active=false` (e reativar reativa). O `nginx.conf` e o exemplo de proxy substituem `X-Forwarded-For` para evitar spoof de IP com `TRUST_PROXY_HEADERS=true`.
+- **Sessão:** rotação de refresh com `UPDATE ... WHERE revoked_at IS NULL` (impede uso duplo concorrente); reset de senha invalida todos os tokens de reset pendentes; troca/reset de senha, desativação de usuário na plataforma, `reset-password`, `create-superadmin` (update) e `create-barber-access` revogam refresh tokens; validação de produção passou a exigir `COOKIE_SECURE=true`, origens/URLs https e rejeitar o placeholder `troque`.
+- **Validação e erros:** campos não anuláveis enviados como `null` em PATCH/PUT retornam 422 (antes podiam gerar 500/IntegrityError, ex.: `price_cents`, `status`, `timezone`, `name`); respostas 422 não ecoam `input` (evita senha/token em resposta); conflito de nome de serviço removido retorna 409; `process_pending` da rota da barbearia isola a fila por tenant (mantendo avisos globais de conta, ex.: reset de senha); guarda de SPA usa `Path.is_relative_to`; CSP passou a `connect-src 'self'`.
+- **Dependências:** `npm audit` apontava `react-router` (open redirect/ReDoS/SSR) em 6.x; atualizado `react-router-dom` para `^7.18.8` (0 vulnerabilidades) com lint/tsc/build/E2E revalidados. `pip-audit` apontou `pytest` 8.4.2 (PYSEC-2026-1845); `requirements-dev.txt` atualizado para `pytest>=9.0.3,<10` (instalado 9.2.0) e auditoria ficou limpa.
+- **Contas de cliente:** vínculo por telefone existente recusa quando o cadastro já tem e-mail diferente do e-mail da conta (mitiga tomada de histórico apenas com telefone); permanece a limitação de ausência de verificação SMS/e-mail.
+- **Configuração local:** `backend/.env` criado só por não existir (fora do Git), com `AUTO_CREATE_SCHEMA=false`, SQLite local, segredo aleatório forte e `COOKIE_SECURE=false` apenas em desenvolvimento; banco existente não é recriado. Backup SQLite via API `backup` antes da revisão (`backup-20261224-180259.db`, `integrity_check=ok`).
+
 ## 4. Cobertura de testes de segurança
 
-- `tests/test_security.py` (9): Argon2, bcrypt legado, política de senha, JWT/tamper, tokens opacos/hash, normalização de telefone, slug, validação de produção, expiração.
+- `tests/test_security.py` (9): Argon2, bcrypt legado, política de senha, JWT/tamper, tokens opacos/hash, normalização de telefone, slug, validação de produção (SQLite/segredo/CORS/cookie/HTTPS/placeholder), expiração.
+- `tests/test_final_audit.py` (8): rejeição de nulos sem 500, nome de serviço removido reservado (409), RBAC do barbeiro (agenda/dashboard/clientes/escritas + sincronização de desativação), invalidação de todos os tokens de reset, 422 sem ecoar senha, revogação de refresh ao desativar usuário, fila por tenant, CLI `create-barber-access`.
 - `tests/test_auth.py` (9): cookie `httpOnly`, credenciais inválidas/usuário desconhecido, lockout, rotação/revogação de refresh, logout, rotas protegidas, perfil, forgot/reset, troca de senha.
 - `tests/test_tenant_isolation.py` (4): exigência/validação do header de tenant, 404 cross-tenant, bloqueio de owner em `/platform`, auditoria isolada.
 - `tests/test_client.py` (7): cadastro/login de cliente sem papel de equipe, recuperação de senha, vínculo `Customer`, isolamento de agendamentos entre clientes (IDOR/ID de terceiro), bloqueio de rotas de equipe, regras de cancelamento/reagendamento e ausência de chamadas de checkout/WhatsApp.
@@ -85,13 +94,14 @@ A auditoria cobre o código legado (BarberUp) e a nova base (BarbaFlow), incluin
 - `tests/test_booking.py` (7): disponibilidade pública, criação, regras, manage/lookup/cancel, ciclo de vida manual + overlap, bloqueios, janela de cancelamento.
 - `tests/test_barber_panel.py` (4): CRUD catálogo, profissionais/horários, configurações/notificações, booking concorrente.
 - `tests/test_health.py` (3): health/readiness, headers/request id, rate limit 429.
-- E2E Playwright (11): landing com dois caminhos, proteção de rotas, booking público em 7 etapas, agenda/status/pagamento manual, edição/cancelamento/lookup, cadastro de cliente e isolamento de área, login/agendamento/notificações/cancelamento do cliente, separação de logins cliente/equipe, barbeiro com permissões restritas e central in-app, fila de notificações sem SMTP, painel superadmin sem planos/assinaturas.
+- E2E Playwright (12): landing com dois caminhos, proteção de rotas, booking público em 7 etapas, agenda/status/pagamento manual, edição/cancelamento/lookup, cadastro de cliente e isolamento de área, login/agendamento/notificações/cancelamento do cliente, separação de logins cliente/equipe, barbeiro com permissões restritas/agenda própria/bloqueio de páginas administrativas e central in-app, fila de notificações sem SMTP, painel superadmin sem planos/assinaturas e isolamento entre duas barbearias (criação via superadmin + 404/403 em acesso cruzado).
 
 ## 5. Verificação executada
 
-- `ruff check app tests` sem achados; `pytest` **59 passed**.
-- Frontend: `npm run lint` sem erros, `tsc --noEmit` sem erros, `vite build` concluindo.
-- E2E com Chrome real: **11 passed** (`npm run test:e2e`, backend + frontend reais, SQLite temporário, sem SMTP/Sentry).
+- `ruff check app tests` sem achados; `pytest` **67 passed**.
+- `pip-audit`: **sem vulnerabilidades conhecidas** (após atualizar pytest para 9.2.0).
+- Frontend: `npm run lint` sem erros, `tsc --noEmit` sem erros, `vite build` concluindo; `npm audit` **0 vulnerabilidades** (após React Router 7.18.8).
+- E2E com Chrome real: **12 passed** (`npm run test:e2e`, backend + frontend reais, SQLite temporário, sem SMTP/Sentry).
 - Verificação grep em `frontend/src` e `backend/app` por Stripe/checkout/WhatsApp/assinatura/planos ativos: sem referências ativas (apenas constantes/tabelas legadas preservadas em `models.py` e na migração inicial, sem uso).
 
 ## 6. Riscos residuais e pendências (honestos)
@@ -105,8 +115,12 @@ A auditoria cobre o código legado (BarberUp) e a nova base (BarbaFlow), incluin
 | CSP permite `style-src 'unsafe-inline'` | Necessário para estilos inline do React | Revisar para nonce/hash futuramente |
 | PostgreSQL/SMTP/Sentry não validados com credenciais/serviços reais | Código implementado, sem execução real neste ambiente (SMTP coberto por mock em teste) | Ativar em staging seguindo `DEPLOYMENT.md` e coletar evidências |
 | Dados legados de planos/assinaturas/webhooks/WhatsApp preservados no banco | Tabelas/colunas mantidas sem uso para não descartar dados | Planejar migração destrutiva futura com backup/rollback documentados |
-| `backend/barberup.db` legado ainda rastreado no Git | Contém hashes bcrypt de usuários de demonstração antigos, não usado pela aplicação | Remover do índice após período de migração, mantendo backup fora do Git |
-| Dependências sem auditoria `pip-audit`/`npm audit` no CI | Não executado neste ambiente | Adicionar ao CI (roadmap) |
+| Ausência de tela para criar/redefinir login de barbeiro e gerente | Login de barbeiro é criado por CLI (`create-barber-access`) e vinculado ao profissional; gerente só via banco/CLI | Criar convite/gestão de equipe na UI (roadmap); desativação do profissional já sincroniza o vínculo |
+| Vínculo de cliente por telefone sem SMS/confirmação de e-mail | Cadastros antigos sem e-mail podem ser vinculados pelo telefone; com e-mail divergente a API recusa (409) | Adicionar verificação de posse (OTP) antes de produção com dados sensíveis |
+| `backend/barberup.db` legado ainda rastreado no Git | 16 KB, tabela `users` com 2 hashes bcrypt antigos; não usado em runtime, apenas `import-legacy` | Manter backup fora do Git e remover do índice após confirmar migração concluída |
+| Dependências auditadas manualmente nesta revisão, ainda sem job de CI | `pip-audit` e `npm audit` executados localmente com resultado limpo | Adicionar ambos ao CI (roadmap); monitorar novos advisories |
+| Docker/PostgreSQL/SMTP/Sentry não validados em runtime | Sem Docker/psql/credenciais neste ambiente; compose e código revisados | Validar em staging com TLS, backup/restore PostgreSQL e SMTP real antes do go-live |
+| Sem verificação de posse de telefone/e-mail em agendamento público | Agendamento público aceita nome/telefone sem OTP; rate limit reduz abuso | Adicionar OTP/captcha se necessário |
 | Múltiplas réplicas do backend executando `alembic upgrade head` no compose | Risco de concorrência de migração | Em produção, rodar migração como job único antes do deploy (documentado em `DEPLOYMENT.md`) |
 
 Nenhum desses riscos residuais é ocultado: os controles existentes são reais e testados, e as lacunas estão registradas com ação recomendada.

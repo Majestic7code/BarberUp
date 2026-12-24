@@ -60,3 +60,10 @@ class TimeRangeValidationMixin(BaseModel):
     ) -> None:
         if start and end and start >= end:
             raise ValueError(f"O horário de {label_start} deve ser anterior ao de {label_end}")
+
+
+def forbid_null_fields(model: BaseModel, fields: tuple[str, ...]) -> None:
+    """Impede que campos não anuláveis sejam enviados explicitamente como null em PATCH/PUT."""
+    nulls = [name for name in fields if name in model.model_fields_set and getattr(model, name) is None]
+    if nulls:
+        raise ValueError("Estes campos não podem ser nulos: " + ", ".join(nulls))

@@ -39,7 +39,8 @@ const EMPTY_FORM: CustomerForm = {
 }
 
 export function BarberCustomers() {
-  const { tenantId } = useTenant()
+  const { tenantId, role } = useTenant()
+  const canWrite = role !== 'barber'
   const toast = useToast()
 
   const [data, setData] = useState<Paged<Customer> | null>(null)
@@ -200,11 +201,13 @@ export function BarberCustomers() {
     <div>
       <PageHeader
         title="Clientes"
-        subtitle="CRM da barbearia com histórico, consentimentos e ferramentas de LGPD."
+        subtitle={canWrite ? 'CRM da barbearia com histórico, consentimentos e ferramentas de LGPD.' : 'Clientes com atendimentos no seu expediente (somente leitura).'}
         actions={
-          <button type="button" className="btn btn-primary" onClick={openCreate}>
-            <Plus size={16} /> Novo cliente
-          </button>
+          canWrite ? (
+            <button type="button" className="btn btn-primary" onClick={openCreate}>
+              <Plus size={16} /> Novo cliente
+            </button>
+          ) : null
         }
       />
 
@@ -232,7 +235,7 @@ export function BarberCustomers() {
             title={search ? 'Nenhum cliente encontrado' : 'Sua base de clientes está vazia'}
             text={search ? 'Tente outro termo de busca.' : 'Cadastre clientes ou receba agendamentos pela página pública.'}
             action={
-              !search ? (
+              !search && canWrite ? (
                 <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
                   <Plus size={14} /> Cadastrar cliente
                 </button>
@@ -286,9 +289,11 @@ export function BarberCustomers() {
                     </td>
                     <td>
                       <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                        <button type="button" className="btn btn-sm btn-ghost btn-icon" onClick={() => openEdit(customer)} aria-label={`Editar ${customer.name}`}>
-                          <Pencil size={15} />
-                        </button>
+                        {canWrite ? (
+                          <button type="button" className="btn btn-sm btn-ghost btn-icon" onClick={() => openEdit(customer)} aria-label={`Editar ${customer.name}`}>
+                            <Pencil size={15} />
+                          </button>
+                        ) : null}
                         <button type="button" className="btn btn-sm btn-ghost btn-icon" onClick={() => openDetail(customer)} aria-label={`Ver histórico de ${customer.name}`}>
                           <CalendarDays size={15} />
                         </button>
@@ -350,16 +355,18 @@ export function BarberCustomers() {
                 {detail.consent_email ? <Badge tone="info">E-mail autorizado</Badge> : <Badge tone="neutral">Sem e-mail</Badge>}
                 {detail.consent_marketing ? <Badge tone="gold">Marketing autorizado</Badge> : null}
               </div>
-              <div className="row row-wrap">
-                <button type="button" className="btn btn-sm btn-outline" onClick={() => exportCustomer(detail)}>
-                  <Download size={14} /> Exportar dados
-                </button>
-                {!detail.anonymized_at ? (
-                  <button type="button" className="btn btn-sm btn-danger" onClick={() => setAnonymizeTarget(detail)}>
-                    <ShieldOff size={14} /> Anonimizar
+              {canWrite ? (
+                <div className="row row-wrap">
+                  <button type="button" className="btn btn-sm btn-outline" onClick={() => exportCustomer(detail)}>
+                    <Download size={14} /> Exportar dados
                   </button>
-                ) : null}
-              </div>
+                  {!detail.anonymized_at ? (
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => setAnonymizeTarget(detail)}>
+                      <ShieldOff size={14} /> Anonimizar
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             <dl className="kv">
               <dt>Telefone</dt>

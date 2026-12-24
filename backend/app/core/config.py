@@ -2,7 +2,7 @@ import secrets
 import warnings
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,20 +46,36 @@ class Settings(BaseSettings):
     sentry_dsn: str | None = None
     log_level: str = "INFO"
 
+    @field_validator("cookie_samesite")
+    @classmethod
+    def validate_cookie_samesite(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized not in ("lax", "strict", "none"):
+            raise ValueError("COOKIE_SAMESITE deve ser lax, strict ou none")
+        return normalized
+
     @model_validator(mode="after")
     def validate_security(self) -> "Settings":
         env = self.environment.lower()
         if env == "production":
+            secret_lower = self.jwt_secret.lower()
             if (
                 len(self.jwt_secret) < 32
-                or "dev" in self.jwt_secret.lower()
-                or "change" in self.jwt_secret.lower()
+                or "dev" in secret_lower
+                or "change" in secret_lower
+                or "troque" in secret_lower
             ):
                 raise ValueError("JWT_SECRET must be a strong random value (>=32 chars) in production")
             if self.database_url.startswith("sqlite"):
                 raise ValueError("SQLite is not allowed for production; configure PostgreSQL DATABASE_URL")
-            if "*" in self.cors_origins:
-                raise ValueError("Wildcard CORS origins are not allowed in production")
+            origins = self.cors_origin_list
+            if not origins or "*" in self.cors_origins or any(not o.startswith("https://") for o in origins):
+                raise ValueError("CORS_ORIGINS must list explicit https origins in production")
+            if not self.cookie_secure:
+                raise ValueError("COOKIE_SECURE must be true in production")
+            for name, url in (("FRONTEND_URL", self.frontend_url), ("PUBLIC_BASE_URL", self.public_base_url)):
+                if not url.lower().startswith("https://"):
+                    raise ValueError(f"{name} must use https in production")
         if not self.jwt_secret:
             self.jwt_secret = secrets.token_urlsafe(48)
             if env != "test":

@@ -88,6 +88,13 @@ def link_client_customer(
                 status_code=409,
                 detail="Este telefone já está vinculado a outra conta de cliente nesta barbearia",
             )
+        stored_email = normalize_email(by_phone.email)
+        if by_phone.user_id is None and stored_email and stored_email != email:
+            # Evita sequestrar o histórico de um cliente existente apenas com o telefone.
+            raise HTTPException(
+                status_code=409,
+                detail="Este telefone já está cadastrado com outro e-mail nesta barbearia",
+            )
         if by_phone.anonymized_at is not None or by_phone.deleted_at is not None:
             by_phone.anonymized_at = None
             by_phone.deleted_at = None

@@ -167,6 +167,21 @@ function RequireTenant({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
+function RequireManagement({ children }: { children: ReactNode }) {
+  const { activeTenant } = useAuth()
+  if (activeTenant?.role === 'barber') {
+    return (
+      <AccessDenied
+        title="Acesso restrito à gestão"
+        text="Esta página é exclusiva do proprietário ou gerente da barbearia. Como barbeiro, você pode acompanhar sua agenda, seus atendimentos e sua central de notificações."
+        to="/app"
+        label="Voltar ao painel"
+      />
+    )
+  }
+  return <>{children}</>
+}
+
 function barberNav(role: string): { label?: string; items: NavItem[] }[] {
   const isBarber = role === 'barber'
   const groups: { label?: string; items: NavItem[] }[] = [
@@ -200,7 +215,15 @@ function barberNav(role: string): { label?: string; items: NavItem[] }[] {
       ],
     },
   ]
-  if (!isBarber) return groups
+  if (!isBarber) {
+    if (role === 'manager') {
+      return groups.map((group) => ({
+        ...group,
+        items: group.items.filter((item) => item.to !== '/app/auditoria'),
+      }))
+    }
+    return groups
+  }
   return groups
     .map((group) => ({ ...group, items: group.items.filter((item) => !item.ownerOnly) }))
     .filter((group) => group.items.length > 0)
@@ -340,10 +363,10 @@ export default function App() {
               <Route path="profissionais" element={<BarberProfessionals />} />
               <Route path="horarios" element={<BarberHours />} />
               <Route path="clientes" element={<BarberCustomers />} />
-              <Route path="financeiro" element={<BarberFinance />} />
+              <Route path="financeiro" element={<RequireManagement><BarberFinance /></RequireManagement>} />
               <Route path="notificacoes" element={<BarberNotifications />} />
-              <Route path="configuracoes" element={<BarberSettings />} />
-              <Route path="auditoria" element={<BarberAudit />} />
+              <Route path="configuracoes" element={<RequireManagement><BarberSettings /></RequireManagement>} />
+              <Route path="auditoria" element={<RequireManagement><BarberAudit /></RequireManagement>} />
             </Route>
 
             <Route

@@ -12,6 +12,7 @@ from app.db.models import Tenant, TenantMember, User
 from app.db.session import get_db
 
 bearer_scheme = HTTPBearer(auto_error=False)
+ALLOWED_TENANT_ROLES = ("owner", "manager", "barber")
 
 
 def client_ip(request: Request) -> str:
@@ -111,8 +112,8 @@ def get_tenant_context(
             TenantMember.is_active.is_(True),
         )
     ).first()
-    if not membership:
-        # Same response for unknown tenant and foreign tenant: prevents tenant enumeration.
+    if not membership or membership.role not in ALLOWED_TENANT_ROLES:
+        # Same response for unknown tenant, foreign tenant and invalid role: prevents tenant enumeration.
         raise HTTPException(status_code=403, detail="Acesso negado a esta barbearia")
     tenant = db.get(Tenant, tenant_id)
     if not tenant or tenant.deleted_at is not None:
