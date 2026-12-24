@@ -1,0 +1,48 @@
+# ----- Python -----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ----- Segredos e ambiente -----
+.env
+.env.*
+!.env.example
+!.env.development.example
+*.pem
+*.key
+
+# ----- Bancos e dados locais -----
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+backend/data/
+backups/
+
+# ----- Node / frontend -----
+node_modules/
+dist/
+*.tsbuildinfo
+vite.config.ts.timestamp-*
+playwright-report/
+blob-report/
+test-results/
+playwright/.cache/
+frontend/e2e-last-run.log
+*.log
+
+# ----- Editores / SO -----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,11 @@
+node_modules
+dist
+playwright-report
+test-results
+blob-report
+e2e
+e2e-last-run.log
+playwright.config.ts
+*.log
+.env
+.env.*
